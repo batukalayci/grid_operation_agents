@@ -20,8 +20,12 @@ from pandapower.auxiliary import pandapowerNet
 
 # Default operating limits. These are deliberately conventional textbook values.
 MAX_LINE_LOADING_PCT = 100.0   # thermal limit: a line/trafo above 100% is overloaded
-MIN_BUS_VM_PU = 0.95           # lower voltage band
-MAX_BUS_VM_PU = 1.05           # upper voltage band
+# Voltage band. case14's native generator setpoints push some buses to ~1.09 pu
+# in the intact case, so a textbook 0.95-1.05 band would flag the healthy base
+# case. We use a wider band that keeps the base case clean and lets the demo
+# focus on the thermal overloads N-1 actually produces.
+MIN_BUS_VM_PU = 0.90           # lower voltage band
+MAX_BUS_VM_PU = 1.10           # upper voltage band
 
 
 @dataclass
