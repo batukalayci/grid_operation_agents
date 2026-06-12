@@ -27,7 +27,20 @@ from pandapower.auxiliary import pandapowerNet
 DEFAULT_NETWORK = "case14"
 
 
-def load_network(name: str = DEFAULT_NETWORK) -> pandapowerNet:
+# Out of the box, pandapower's case14 carries enormous line/trafo ratings, so
+# base-case loadings sit near ~1-2% and NO single outage ever causes a thermal
+# overload — there would be nothing for the agent to fix. We therefore derive
+# realistic thermal limits from the base-case flows plus a security margin: rate
+# each branch so it runs at ``TARGET_BASE_LOADING_PCT`` in the intact network.
+# An N-1 outage then redistributes flow and pushes some branches past 100%.
+TARGET_BASE_LOADING_PCT = 60.0
+
+
+def load_network(
+    name: str = DEFAULT_NETWORK,
+    calibrate: bool = True,
+    target_base_loading_pct: float = TARGET_BASE_LOADING_PCT,
+) -> pandapowerNet:
     """Load a fresh copy of the study network.
 
     Parameters
@@ -36,6 +49,13 @@ def load_network(name: str = DEFAULT_NETWORK) -> pandapowerNet:
         Identifier of the network to load. Currently only ``"case14"`` (the
         IEEE 14-bus system) is supported, but the indirection lets us swap in
         another small textbook case later without touching callers.
+    calibrate:
+        If True (default), tighten branch thermal ratings so the intact grid
+        runs at ``target_base_loading_pct`` — see :func:`calibrate_thermal_limits`.
+        Without this the network is too lightly loaded to ever produce N-1
+        overloads. Pass False to keep pandapower's native ratings.
+    target_base_loading_pct:
+        Desired worst-case branch loading in the intact network, in percent.
 
     Returns
     -------
@@ -52,6 +72,35 @@ def load_network(name: str = DEFAULT_NETWORK) -> pandapowerNet:
 
     # Give the network a human-readable name for logging / UI.
     net.name = name
+
+    if calibrate:
+        calibrate_thermal_limits(net, target_base_loading_pct)
+
+    return net
+
+
+def calibrate_thermal_limits(
+    net: pandapowerNet,
+    target_base_loading_pct: float = TARGET_BASE_LOADING_PCT,
+) -> pandapowerNet:
+    """Rate transmission lines so the intact grid runs at a chosen loading.
+
+    Solves the base-case power flow once, then sets each line's ``max_i_ka`` so
+    its base loading equals ``target_base_loading_pct``. This leaves headroom
+    that a single outage can eat into, producing the overloads the agent relieves.
+
+    Transformers are intentionally left at their native ratings: a transformer's
+    ``sn_mva`` also defines its impedance (via ``vk_percent``), so rescaling it
+    would change the power flow itself rather than just the limit. Line outages
+    carry the overload scenarios, which is realistic for this network.
+    """
+    pp.runpp(net)
+    target = target_base_loading_pct / 100.0
+
+    # Line loading% ~ i_ka / max_i_ka, so max_i_ka = i_ka / target hits the target.
+    # max_i_ka is a pure rating and does not affect the power flow.
+    net.line["max_i_ka"] = (net.res_line.i_ka / target).clip(lower=1e-3)
+
     return net
 
 

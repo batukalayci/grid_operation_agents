@@ -5,6 +5,7 @@ all power-flow physics lives in pandapower and is wrapped by these modules.
 """
 
 from .network import (
+    calibrate_thermal_limits,
     load_network,
     network_summary,
     reset_network,
@@ -28,6 +29,7 @@ from .contingency import (
 
 __all__ = [
     "load_network",
+    "calibrate_thermal_limits",
     "reset_network",
     "sandbox_copy",
     "network_summary",
