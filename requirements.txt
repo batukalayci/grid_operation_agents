@@ -1,0 +1,19 @@
+# Core grid / power-flow engine (does ALL the physics)
+pandapower>=2.13.1
+
+# LLM agent
+anthropic>=0.39.0
+
+# Demo UI
+streamlit>=1.30.0
+
+# Data + plotting
+pandas>=2.0.0
+matplotlib>=3.7.0
+numpy>=1.24.0
+
+# Config
+python-dotenv>=1.0.0
+
+# Tests
+pytest>=7.4.0
