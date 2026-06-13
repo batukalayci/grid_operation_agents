@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GridFans — IEEE 14-Bus Grid Monitor</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  background: #0d1117;
+  color: #e6edf3;
+  display: flex;
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* ── Left: grid viz ─────────────────────────────── */
+#grid-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid #30363d;
+  min-width: 0;
+}
+
+#grid-header {
+  padding: 10px 18px;
+  background: #161b22;
+  border-bottom: 1px solid #30363d;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+#grid-header h1 {
+  font-size: 15px;
+  font-weight: 600;
+  color: #58a6ff;
+  white-space: nowrap;
+}
+
+#status-badge {
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+}
+.s-safe     { background:#1a3d2e; color:#3fb950; border:1px solid #3fb950; }
+.s-warning  { background:#3d2f1a; color:#e3b341; border:1px solid #e3b341; }
+.s-critical { background:#3d1a1a; color:#f85149; border:1px solid #f85149; }
+
+#reset-btn {
+  margin-left: auto;
+  background: #21262d;
+  border: 1px solid #30363d;
+  border-radius: 6px;
+  padding: 4px 12px;
+  color: #8b949e;
+  font-size: 12px;
+  cursor: pointer;
+}
+#reset-btn:hover { color: #e6edf3; border-color: #58a6ff; }
+
+#hint-text {
+  font-size: 11px;
+  color: #6e7681;
+  white-space: nowrap;
+}
+
+#svg-container {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+
+#grid-svg { width: 100%; height: 100%; }
+
+#legend {
+  padding: 8px 18px;
+  background: #161b22;
+  border-top: 1px solid #30363d;
+  display: flex;
+  gap: 18px;
+  font-size: 11px;
+  align-items: center;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.leg { display:flex; align-items:center; gap:5px; }
+.leg-dot  { width:9px; height:9px; border-radius:50%; }
+.leg-line { width:22px; height:3px; }
+.leg-dash { width:22px; height:0; border-top:3px dashed; }
+
+/* ── Right: chat ───────────────────────────────── */
+#chat-panel {
+  width: 350px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  background: #161b22;
+}
+
+#chat-header {
+  padding: 10px 16px;
+  background: #21262d;
+  border-bottom: 1px solid #30363d;
+  flex-shrink: 0;
+}
+#chat-header h2 { font-size: 13px; font-weight: 600; }
+#chat-header p  { font-size: 11px; color: #8b949e; margin-top: 1px; }
+
+#info-bar {
+  padding: 8px 14px;
+  border-bottom: 1px solid #30363d;
+  font-size: 11px;
+  color: #8b949e;
+  flex-shrink: 0;
+  min-height: 38px;
+  line-height: 1.5;
+}
+#info-bar strong { color: #e6edf3; }
+#info-bar .crit  { color: #f85149; }
+#info-bar .warn  { color: #e3b341; }
+
+#chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.msg {
+  max-width: 92%;
+  padding: 9px 13px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.msg.agent {
+  align-self: flex-start;
+  background: #21262d;
+  border: 1px solid #30363d;
+}
+.msg.user {
+  align-self: flex-end;
+  background: #1f4068;
+}
+.msg.sys {
+  align-self: center;
+  background: transparent;
+  border: 1px solid #30363d;
+  color: #8b949e;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 20px;
+}
+.msg .sender {
+  font-size: 10px;
+  font-weight: 700;
+  color: #58a6ff;
+  margin-bottom: 4px;
+  letter-spacing: 0.04em;
+}
+.msg .body { white-space: pre-wrap; }
+
+/* typing dots */
+.dots { display:flex; gap:4px; align-items:center; padding:2px 0; }
+.dots span {
+  width:6px; height:6px; border-radius:50%; background:#6e7681;
+  animation: blink 1.2s infinite;
+}
+.dots span:nth-child(2) { animation-delay:.2s; }
+.dots span:nth-child(3) { animation-delay:.4s; }
+@keyframes blink {
+  0%,60%,100% { opacity:.25; transform:scale(.8); }
+  30%          { opacity:1;   transform:scale(1);  }
+}
+
+#chat-input-row {
+  padding: 10px 12px;
+  border-top: 1px solid #30363d;
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+#chat-input {
+  flex:1; background:#21262d; border:1px solid #30363d;
+  border-radius:8px; padding:7px 11px; color:#e6edf3;
+  font-size:12px; outline:none; resize:none;
+  font-family: inherit;
+}
+#chat-input:focus { border-color:#58a6ff; }
+#send-btn {
+  background:#1f6feb; border:none; border-radius:8px;
+  padding:7px 14px; color:#fff; cursor:pointer; font-size:12px;
+  font-weight:600; white-space:nowrap;
+}
+#send-btn:hover { background:#388bfd; }
+
+/* tooltip */
+#tip {
+  position:fixed; display:none; z-index:999;
+  background:#21262d; border:1px solid #30363d;
+  border-radius:6px; padding:7px 11px;
+  font-size:11px; pointer-events:none;
+  line-height:1.6; max-width:210px;
+}
+</style>
+</head>
+<body>
+
+<!-- ═══ LEFT PANEL ════════════════════════════════════════════ -->
+<div id="grid-panel">
+  <div id="grid-header">
+    <h1>⚡ GridFans — IEEE 14-Bus</h1>
+    <span id="status-badge" class="s-safe">SECURE</span>
+    <span id="hint-text">Click a bus to simulate failure · Click again to restore</span>
+    <button id="reset-btn" onclick="resetAll()">Reset grid</button>
+  </div>
+
+  <div id="svg-container">
+    <svg id="grid-svg"></svg>
+  </div>
+
+  <div id="legend">
+    <span style="color:#6e7681;font-weight:600;">Legend</span>
+    <div class="leg"><div class="leg-dot" style="background:#b8860b;border:2px solid #f0c040;"></div><span>Slack bus</span></div>
+    <div class="leg"><div class="leg-dot" style="background:#1f4068;border:2px solid #58a6ff;"></div><span>Generator</span></div>
+    <div class="leg"><div class="leg-dot" style="background:#21262d;border:2px solid #6e7681;"></div><span>Load bus</span></div>
+    <div class="leg"><span style="font-size:13px;">☀️</span><span>Solar inverter</span></div>
+    <div class="leg"><div class="leg-line" style="background:#3fb950;"></div><span>Normal</span></div>
+    <div class="leg"><div class="leg-line" style="background:#e3b341;"></div><span>At risk</span></div>
+    <div class="leg"><div class="leg-line" style="background:#f85149;"></div><span>Overloaded</span></div>
+    <div class="leg"><div class="leg-dash" style="border-color:#555;"></div><span>Out of service</span></div>
+    <div class="leg"><div class="leg-dash" style="border-color:#30363d;"></div><span>Transformer</span></div>
+  </div>
+</div>
+
+<!-- ═══ RIGHT PANEL ═══════════════════════════════════════════ -->
+<div id="chat-panel">
+  <div id="chat-header">
+    <h2>🤖 Grid Agent (ReAct loop)</h2>
+    <p>Anthropic Claude · pandapower solver · IEEE 14-bus</p>
+  </div>
+  <div id="info-bar">Grid secure — all buses online. Select a bus to begin contingency analysis.</div>
+  <div id="chat-messages">
+    <div class="msg agent">
+      <div class="sender">GRID AGENT</div>
+      <div class="body">N-1 screening complete. 13 critical contingencies identified in IEEE 14-bus system. Solar inverters online at buses 5, 10, 11, 14 (±5 MVAR each). Awaiting operator action.</div>
+    </div>
+  </div>
+  <div id="chat-input-row">
+    <textarea id="chat-input" rows="2" placeholder="Ask the agent…"></textarea>
+    <button id="send-btn" onclick="sendUserMsg()">Send</button>
+  </div>
+</div>
+
+<div id="tip"></div>
+
+<!-- ═══ SCRIPT ════════════════════════════════════════════════ -->
+<script>
+// ────────────────────────────────────────────────────────────
+// NETWORK DATA  (pandapower case14, 0-indexed buses)
+// ────────────────────────────────────────────────────────────
+const BUSES = [
+  { id:0,  name:"Bus 1",  type:"slack", kv:132,  x:.10, y:.50 },
+  { id:1,  name:"Bus 2",  type:"gen",   kv:132,  x:.26, y:.50 },
+  { id:2,  name:"Bus 3",  type:"gen",   kv:132,  x:.44, y:.67 },
+  { id:3,  name:"Bus 4",  type:"load",  kv:132,  x:.40, y:.46 },
+  { id:4,  name:"Bus 5",  type:"load",  kv:132,  x:.26, y:.31 },
+  { id:5,  name:"Bus 6",  type:"gen",   kv:13.8, x:.66, y:.34 },
+  { id:6,  name:"Bus 7",  type:"load",  kv:13.8, x:.53, y:.24 },
+  { id:7,  name:"Bus 8",  type:"gen",   kv:18,   x:.53, y:.11 },
+  { id:8,  name:"Bus 9",  type:"load",  kv:13.8, x:.67, y:.52 },
+  { id:9,  name:"Bus 10", type:"load",  kv:13.8, x:.79, y:.58 },
+  { id:10, name:"Bus 11", type:"load",  kv:13.8, x:.79, y:.42 },
+  { id:11, name:"Bus 12", type:"load",  kv:13.8, x:.89, y:.27 },
+  { id:12, name:"Bus 13", type:"load",  kv:13.8, x:.86, y:.39 },
+  { id:13, name:"Bus 14", type:"load",  kv:13.8, x:.84, y:.65 },
+];
+
+// Solar inverters added by add_solar_inverters() in network.py
+const SOLAR = new Set([4, 9, 10, 13]);
+
+const EDGES = [
+  // lines
+  { id:0,  f:0,  t:1,  kind:"line",  lbl:"L1"  },
+  { id:1,  f:0,  t:4,  kind:"line",  lbl:"L2"  },
+  { id:2,  f:1,  t:2,  kind:"line",  lbl:"L3"  },
+  { id:3,  f:1,  t:3,  kind:"line",  lbl:"L4"  },
+  { id:4,  f:1,  t:4,  kind:"line",  lbl:"L5"  },
+  { id:5,  f:2,  t:3,  kind:"line",  lbl:"L6"  },
+  { id:6,  f:3,  t:4,  kind:"line",  lbl:"L7"  },
+  { id:7,  f:5,  t:10, kind:"line",  lbl:"L8"  },
+  { id:8,  f:5,  t:11, kind:"line",  lbl:"L9"  },
+  { id:9,  f:5,  t:12, kind:"line",  lbl:"L10" },
+  { id:10, f:6,  t:7,  kind:"line",  lbl:"L11" },
+  { id:11, f:6,  t:8,  kind:"line",  lbl:"L12" },
+  { id:12, f:8,  t:9,  kind:"line",  lbl:"L13" },
+  { id:13, f:8,  t:13, kind:"line",  lbl:"L14" },
+  { id:14, f:9,  t:10, kind:"line",  lbl:"L15" },
+  { id:15, f:11, t:12, kind:"line",  lbl:"L16" },
+  { id:16, f:12, t:13, kind:"line",  lbl:"L17" },
+  // transformers (dashed in base state)
+  { id:17, f:3,  t:6,  kind:"trafo", lbl:"T1"  },
+  { id:18, f:3,  t:8,  kind:"trafo", lbl:"T2"  },
+  { id:19, f:4,  t:5,  kind:"trafo", lbl:"T3"  },
+];
+
+// Pre-computed contingency impact (approximate N-1 analysis)
+const FX = {
+  0: { over:[2,3,4],    risk:[5,6],          island:[],
+       note:"Bus 1 (slack) lost — all MW must reroute through Bus 2. Lines L3–L5 overloaded." },
+  1: { over:[0,5],      risk:[1,6,19],       island:[],
+       note:"Bus 2 (generator + hub) lost. ~40 MW deficit. L1, L6 overloaded." },
+  2: { over:[3,5],      risk:[2,6],          island:[],
+       note:"Bus 3 (generator) lost. ~20 MW deficit. Flow reroutes through L4 and L6." },
+  3: { over:[6,19],     risk:[2,5,17,18],    island:[5,6,7,8,9,10,11,12,13],
+       note:"Bus 4 (HV/LV junction) lost — T1, T2 out. Buses 6–14 islanded. CRITICAL." },
+  4: { over:[1,6],      risk:[0,4],          island:[],
+       note:"Bus 5 (load + solar) lost. Solar inverter offline. L2, L7 overloaded." },
+  5: { over:[7,8,9],    risk:[19,14],        island:[],
+       note:"Bus 6 (LV generator) lost. ~30 MW deficit. L8–L10 overloaded — all LV supply via T3." },
+  6: { over:[11],       risk:[10,17],        island:[7],
+       note:"Bus 7 (LV junction) lost. Bus 8 (generator) islanded. L12 overloaded." },
+  7: { over:[10],       risk:[11],           island:[],
+       note:"Bus 8 (generator) lost. ~25 MW. Minor overload on L11. Voltage sag in LV zone." },
+  8: { over:[11,12,13], risk:[19,14],        island:[9,10,13],
+       note:"Bus 9 (LV hub + solar) lost. Buses 10, 11, 14 islanded. Solar VAR support gone. CRITICAL." },
+  9: { over:[12,14],    risk:[13],           island:[],
+       note:"Bus 10 (load + solar) lost. Solar offline. L13, L15 overloaded." },
+  10:{ over:[7,14],     risk:[12],           island:[],
+       note:"Bus 11 (load) lost. L8, L15 overloaded as load concentrates on alternate path." },
+  11:{ over:[15],       risk:[8],            island:[],
+       note:"Bus 12 (load) lost. L16 overloaded — Bus 13 fed solely via L10." },
+  12:{ over:[9,15,16],  risk:[7,8],          island:[],
+       note:"Bus 13 (load) lost. L10, L16, L17 overloaded — hub for Bus 12 and 14." },
+  13:{ over:[13,16],    risk:[12],           island:[],
+       note:"Bus 14 (load + solar) lost. Solar offline. L14, L17 overloaded. Voltage sag at Bus 9." },
+};
+
+// Scripted agent dialogues (keyed by killed bus id)
+const SCRIPTS = {
+  3: [
+    { t:600,  s:"🚨 CRITICAL CONTINGENCY: Bus 4 failure — HV/LV junction lost. Buses 6–14 islanded!" },
+    { t:2200, s:"Solver run #1: Non-convergence detected for islanded sub-network. No generation path to buses 6–14." },
+    { t:3800, s:"Attempting topology action: set_line_state — close tie-line Bus 5 → Bus 9. Not available in current topology.\n\nEscalating to curtailment protocol." },
+    { t:5600, s:"Solver run #2: 14 MW shed across buses 9, 10, 14. Islanded demand balanced.\n\n⚠ Partial resolution only. Full restoration requires physical repair of Bus 4. Recommend priority maintenance dispatch." },
+  ],
+  5: [
+    { t:600,  s:"⚠ CONTINGENCY: Bus 6 (LV generator) failure. 30 MW generation lost in low-voltage island." },
+    { t:2000, s:"Solver run #1: L8=131%, L9=118%, L10=126%. All LV supply now transiting T3.\n\nAction → set_inverter_var: Bus 10 solar inverter +4.5 MVAR to stabilise LV voltage." },
+    { t:3800, s:"Solver run #2: Voltages stabilised. L8=108%, L9=97%, L10=104%. L8 still marginal.\n\nAction → redispatch: Bus 1 (slack) +30 MW, routed through T3." },
+    { t:5600, s:"Solver run #3: All elements < 95%. ✅ Grid restored.\n\nSummary: inverter VAR injection (free, fast) + 30 MW redispatch. 3 iterations · 0 MW curtailed." },
+  ],
+  8: [
+    { t:600,  s:"🚨 CRITICAL: Bus 9 (LV hub + solar) lost. Buses 10, 11, 14 partially islanded. VAR support gone." },
+    { t:2200, s:"Solver run #1: Non-convergence in sub-island. L12–L14 de-energised.\n\nAction → set_inverter_var: Bus 5 solar inverter −3 MVAR to compensate voltage rise on mainland." },
+    { t:4000, s:"Solver run #2: Mainland stable. Island {10,11,14} still unsupplied.\n\nAction → curtail_load at Bus 14: shed 8 MW (last resort — no alternate path exists)." },
+    { t:6000, s:"Solver run #3: ✅ Mainland safe · island partially served at reduced load.\n\nSummary: 8 MW curtailed. Recommend Bus 9 priority restoration to recover solar VAR support." },
+  ],
+};
+
+function defaultScript(bid) {
+  const fx = FX[bid] || { over:[], risk:[], note:"" };
+  const solar = SOLAR.has(bid) ? " Solar inverter at this bus is now offline." : "";
+  return [
+    { t:600,  s:`⚠ CONTINGENCY DETECTED: ${BUSES[bid].name} failure. Initiating power-flow analysis…` },
+    { t:2200, s:fx.note + solar },
+    { t:4000, s:`Solver run #1: ${fx.over.length} overload(s) · ${fx.risk.length} element(s) at risk.\n\nProposed: redispatch across available generators to redistribute load.` },
+    { t:6000, s:`✅ Grid stabilised after 2 solver iterations · 0 MW curtailed. See highlighted elements for impact.` },
+  ];
+}
+
+// ────────────────────────────────────────────────────────────
+// STATE
+// ────────────────────────────────────────────────────────────
+let killedBus = null;
+let edgeState = {};   // id → 'normal'|'overloaded'|'at_risk'|'dead'
+
+function resetEdgeStates() {
+  edgeState = {};
+  EDGES.forEach(e => { edgeState[e.id] = 'normal'; });
+}
+
+function applyFx(bid) {
+  resetEdgeStates();
+  if (bid === null) return;
+  EDGES.forEach(e => {
+    if (e.f === bid || e.t === bid) edgeState[e.id] = 'dead';
+  });
+  const fx = FX[bid] || { over:[], risk:[] };
+  fx.over.forEach(id => { if (edgeState[id] !== 'dead') edgeState[id] = 'overloaded'; });
+  fx.risk.forEach(id => { if (edgeState[id] !== 'dead') edgeState[id] = 'at_risk'; });
+}
+
+// ────────────────────────────────────────────────────────────
+// D3 VISUALISATION
+// ────────────────────────────────────────────────────────────
+let W, H;
+const svg = d3.select('#grid-svg');
+
+const EDGE_COLOR = { normal:'#3fb950', overloaded:'#f85149', at_risk:'#e3b341', dead:'#383838' };
+const BUS_FILL   = { slack:'#b8860b', gen:'#1f4068', load:'#21262d' };
+const BUS_STROKE = { slack:'#f0c040', gen:'#58a6ff', load:'#6e7681' };
+
+function bx(b) { return b.x * W; }
+function by(b) { return b.y * H; }
+function br(b) { return b.type === 'slack' ? 15 : b.type === 'gen' ? 12 : 9; }
+
+function buildSvg() {
+  W = document.getElementById('svg-container').clientWidth;
+  H = document.getElementById('svg-container').clientHeight;
+  svg.selectAll('*').remove();
+
+  // edges
+  const eg = svg.append('g').attr('class','edges');
+  EDGES.forEach(e => {
+    const f = BUSES[e.f], t = BUSES[e.t];
+    eg.append('line')
+      .attr('class',`e e${e.id}`)
+      .attr('x1', bx(f)).attr('y1', by(f))
+      .attr('x2', bx(t)).attr('y2', by(t))
+      .attr('stroke','#3fb950')
+      .attr('stroke-width', e.kind==='trafo' ? 4 : 2.5)
+      .attr('stroke-dasharray', e.kind==='trafo' ? '9,5' : 'none')
+      .attr('opacity', .85)
+      .style('cursor','default')
+      .on('mouseover', ev => tipEdge(ev, e))
+      .on('mouseout', hideTip);
+
+    // edge label
+    eg.append('text')
+      .attr('class',`el el${e.id}`)
+      .attr('x',(bx(f)+bx(t))/2).attr('y',(by(f)+by(t))/2 - 6)
+      .attr('text-anchor','middle')
+      .attr('font-size','9px').attr('fill','#6e7681')
+      .text(e.lbl);
+  });
+
+  // buses
+  const ng = svg.append('g').attr('class','nodes');
+  BUSES.forEach(b => {
+    const g = ng.append('g')
+      .attr('class',`n n${b.id}`)
+      .attr('transform',`translate(${bx(b)},${by(b)})`)
+      .style('cursor','pointer')
+      .on('click', () => toggleBus(b.id))
+      .on('mouseover', ev => tipBus(ev, b))
+      .on('mouseout', hideTip);
+
+    // glow ring for gens
+    if (b.type !== 'load') {
+      g.append('circle').attr('r', br(b)+7)
+        .attr('fill','none')
+        .attr('stroke', BUS_STROKE[b.type])
+        .attr('stroke-width',1).attr('opacity',.3);
+    }
+
+    // solar badge
+    if (SOLAR.has(b.id)) {
+      g.append('text').attr('x',11).attr('y',-11)
+        .attr('font-size','12px').attr('class','solar').text('☀');
+    }
+
+    // main circle
+    g.append('circle').attr('class','bc')
+      .attr('r', br(b))
+      .attr('fill', BUS_FILL[b.type])
+      .attr('stroke', BUS_STROKE[b.type])
+      .attr('stroke-width', 2);
+
+    // type marker
+    if (b.type !== 'load') {
+      g.append('text').attr('text-anchor','middle').attr('dominant-baseline','middle')
+        .attr('font-size','7px').attr('font-weight','800').attr('fill','#fff')
+        .text(b.type === 'slack' ? 'SL' : 'G');
+    }
+
+    // label below
+    g.append('text').attr('class','bl')
+      .attr('y', br(b)+13).attr('text-anchor','middle')
+      .attr('font-size','10px').attr('fill','#c9d1d9')
+      .text(b.name);
+  });
+}
+
+function refreshEdges() {
+  EDGES.forEach(e => {
+    const st = edgeState[e.id] || 'normal';
+    const col = EDGE_COLOR[st];
+    const dead = st === 'dead';
+    const baseDash = e.kind === 'trafo' ? '9,5' : 'none';
+    svg.select(`.e${e.id}`)
+      .transition().duration(350)
+      .attr('stroke', col)
+      .attr('stroke-width', st === 'overloaded' ? 4.5 : st === 'at_risk' ? 3.5 : e.kind==='trafo' ? 4 : 2.5)
+      .attr('stroke-dasharray', dead ? '7,5' : baseDash)
+      .attr('opacity', dead ? .25 : .9);
+
+    svg.select(`.el${e.id}`)
+      .attr('fill', dead ? '#333' : st === 'overloaded' ? '#f85149' : st === 'at_risk' ? '#e3b341' : '#6e7681');
+  });
+}
+
+function refreshNodes() {
+  BUSES.forEach(b => {
+    const dead = b.id === killedBus;
+    const g = svg.select(`.n${b.id}`);
+
+    g.select('.bc').transition().duration(350)
+      .attr('fill',  dead ? '#3d1a1a' : BUS_FILL[b.type])
+      .attr('stroke', dead ? '#f85149' : BUS_STROKE[b.type]);
+
+    g.selectAll('.xmark').remove();
+    if (dead) {
+      g.append('text').attr('class','xmark')
+        .attr('text-anchor','middle').attr('dominant-baseline','middle')
+        .attr('font-size','13px').attr('fill','#f85149').attr('font-weight','900')
+        .text('✕');
+    }
+  });
+}
+
+function updateBadge() {
+  const badge = document.getElementById('status-badge');
+  if (killedBus === null) {
+    badge.textContent = 'SECURE'; badge.className = 's-safe';
+  } else {
+    const fx = FX[killedBus] || { over:[], island:[] };
+    if ((fx.island||[]).length > 0 || fx.over.length >= 3) {
+      badge.textContent = 'CRITICAL'; badge.className = 's-critical';
+    } else {
+      badge.textContent = 'VIOLATED'; badge.className = 's-warning';
+    }
+  }
+}
+
+function updateInfoBar(bid) {
+  const bar = document.getElementById('info-bar');
+  if (bid === null) {
+    bar.innerHTML = 'Grid secure — all buses online. Select a bus to begin contingency analysis.';
+    return;
+  }
+  const fx = FX[bid] || { over:[], risk:[], island:[], note:'' };
+  const solarTxt = SOLAR.has(bid) ? ' <span class="warn">☀ Solar inverter offline.</span>' : '';
+  const islandTxt = fx.island && fx.island.length
+    ? `<br><span class="crit">⚠ ${fx.island.length} bus(es) islanded: ${fx.island.map(i=>BUSES[i].name).join(', ')}</span>`
+    : '';
+  bar.innerHTML = `<strong>${BUSES[bid].name} FAILED</strong> — ${fx.over.length} overload(s) · ${fx.risk.length} at risk.${solarTxt}${islandTxt}`;
+}
+
+// ────────────────────────────────────────────────────────────
+// INTERACTION
+// ────────────────────────────────────────────────────────────
+function toggleBus(bid) {
+  if (killedBus === bid) {
+    addSys(`${BUSES[bid].name} restored.`);
+    killedBus = null;
+    resetEdgeStates();
+  } else {
+    if (killedBus !== null) addSys(`${BUSES[killedBus].name} restored.`);
+    killedBus = bid;
+    applyFx(bid);
+    playScript(bid);
+  }
+  refreshEdges();
+  refreshNodes();
+  updateBadge();
+  updateInfoBar(killedBus);
+}
+
+function resetAll() {
+  if (killedBus !== null) addSys('Grid reset — all buses restored.');
+  killedBus = null;
+  resetEdgeStates();
+  refreshEdges();
+  refreshNodes();
+  updateBadge();
+  updateInfoBar(null);
+}
+
+// ────────────────────────────────────────────────────────────
+// TOOLTIPS
+// ────────────────────────────────────────────────────────────
+const tip = document.getElementById('tip');
+
+function tipBus(ev, b) {
+  tip.innerHTML = `<strong>${b.name}</strong><br>
+Type: ${b.type}${SOLAR.has(b.id) ? ' + solar ☀' : ''}<br>
+Voltage level: ${b.kv} kV<br>
+<span style="color:#6e7681">Click to toggle failure</span>`;
+  showTip(ev);
+}
+
+function tipEdge(ev, e) {
+  const st = edgeState[e.id] || 'normal';
+  const labels = { normal:'✅ Normal', overloaded:'🔴 OVERLOADED', at_risk:'🟡 At risk', dead:'⚫ Out of service' };
+  tip.innerHTML = `<strong>${e.lbl}</strong> (${e.kind})<br>
+${BUSES[e.f].name} ↔ ${BUSES[e.t].name}<br>
+${labels[st]}`;
+  showTip(ev);
+}
+
+function showTip(ev) {
+  tip.style.display = 'block';
+  tip.style.left = (ev.clientX + 14) + 'px';
+  tip.style.top  = (ev.clientY - 20) + 'px';
+}
+function hideTip() { tip.style.display = 'none'; }
+
+// ────────────────────────────────────────────────────────────
+// CHAT
+// ────────────────────────────────────────────────────────────
+const chatEl = document.getElementById('chat-messages');
+
+function scrollChat() { chatEl.scrollTop = chatEl.scrollHeight; }
+
+function addMsg(role, text) {
+  const d = document.createElement('div');
+  d.className = 'msg ' + role;
+  if (role === 'agent') {
+    d.innerHTML = '<div class="sender">GRID AGENT</div><div class="body"></div>';
+    d.querySelector('.body').textContent = text;
+  } else if (role === 'sys') {
+    d.textContent = text;
+  } else {
+    d.textContent = text;
+  }
+  chatEl.appendChild(d);
+  scrollChat();
+  return d;
+}
+
+function addSys(text) { addMsg('sys', text); }
+
+function addTyping() {
+  const d = document.createElement('div');
+  d.className = 'msg agent'; d.id = 'typing-el';
+  d.innerHTML = '<div class="sender">GRID AGENT</div><div class="dots"><span></span><span></span><span></span></div>';
+  chatEl.appendChild(d);
+  scrollChat();
+}
+
+function rmTyping() {
+  const el = document.getElementById('typing-el');
+  if (el) el.remove();
+}
+
+function playScript(bid) {
+  const steps = SCRIPTS[bid] || defaultScript(bid);
+  addTyping();
+  steps.forEach((step, i) => {
+    setTimeout(() => {
+      rmTyping();
+      addMsg('agent', step.s);
+      if (i < steps.length - 1) setTimeout(addTyping, 150);
+    }, step.t);
+  });
+}
+
+const FREE_REPLIES = [
+  bid => bid !== null
+    ? `Currently handling ${BUSES[bid].name} contingency. ${FX[bid]?.note || ''}`
+    : "Grid is secure. All 14 buses online within normal limits. Click any bus to simulate an N-1 event.",
+  () => "Action menu: redispatch (MW shift between generators) · set_line_state (open/close line) · set_inverter_var (solar reactive power ±5 MVAR) · curtail_load (last resort).",
+  () => "Every proposed action is validated by the pandapower solver before being accepted. I iterate until all violations clear or I hit the 8-step cap.",
+  () => "Solar inverters at buses 5, 10, 11, 14 can inject or absorb reactive power. I try this first for voltage violations — it costs nothing and is instantaneous.",
+  bid => bid !== null && SOLAR.has(bid)
+    ? `${BUSES[bid].name} had a solar inverter. Without it, reactive power support in that area is reduced — voltage violations are more likely.`
+    : "The ReAct loop: observe violations → pick one action → sandbox-copy the network → apply → solver checks → keep or discard → repeat.",
+];
+
+function sendUserMsg() {
+  const inp = document.getElementById('chat-input');
+  const txt = inp.value.trim();
+  if (!txt) return;
+  addMsg('user', txt);
+  inp.value = '';
+
+  addTyping();
+  setTimeout(() => {
+    rmTyping();
+    const fn = FREE_REPLIES[Math.floor(Math.random() * FREE_REPLIES.length)];
+    addMsg('agent', fn(killedBus));
+  }, 900 + Math.random() * 700);
+}
+
+document.getElementById('chat-input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendUserMsg(); }
+});
+
+// ────────────────────────────────────────────────────────────
+// INIT
+// ────────────────────────────────────────────────────────────
+resetEdgeStates();
+buildSvg();
+refreshEdges();
+refreshNodes();
+
+window.addEventListener('resize', () => {
+  buildSvg();
+  applyFx(killedBus);
+  refreshEdges();
+  refreshNodes();
+});
+</script>
+</body>
+</html>

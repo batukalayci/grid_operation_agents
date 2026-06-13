@@ -33,6 +33,11 @@ from .scenarios import (
     make_n1_scenario,
     make_noise_scenario,
 )
+from .smard import (
+    apply_smard_scenario,
+    available_timestamps,
+    load_smard_data,
+)
 
 __all__ = [
     "load_network",
@@ -51,4 +56,7 @@ __all__ = [
     "critical_contingencies",
     "apply_outage",
     "ContingencyResult",
+    "load_smard_data",
+    "available_timestamps",
+    "apply_smard_scenario",
 ]

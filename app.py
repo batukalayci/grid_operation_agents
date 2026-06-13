@@ -1,13 +1,14 @@
-"""Streamlit demo: pick a contingency, watch the agent solve it, compare to OPF.
+"""Streamlit demo: pick a real-world timestamp, watch the agent fix the grid.
+
+Flow:
+  1. Pick an hour from real German grid data (SMARD.de).
+  2. The IEEE 14-bus network is scaled to that hour's demand + solar output.
+  3. An N-1 screen finds which single outages would overload the scaled grid.
+  4. Pick one of those outages — the agent proposes fixes, pandapower checks each,
+     and the result is benchmarked against the OPF optimum.
 
 Run with:
     streamlit run app.py
-
-Works with no API key (deterministic rule-based policy) and automatically uses
-the Claude agent when ANTHROPIC_API_KEY is set (in the environment or a .env
-file). The flow mirrors the challenge: an N-1 failure overloads the grid, the
-agent proposes corrective actions checked by a power-flow solver, and the result
-is benchmarked against the OPF optimum.
 """
 
 from __future__ import annotations
@@ -16,19 +17,22 @@ import os
 
 try:
     from dotenv import load_dotenv
-
     load_dotenv()
 except Exception:
     pass
 
+import pandas as pd
 import streamlit as st
 
 from src.actions.cost import dispatch_cost
 from src.agent.agent import solve_contingency
 from src.baseline.opf import solve_opf
 from src.grid import (
+    apply_smard_scenario,
+    available_timestamps,
     critical_contingencies,
     load_network,
+    load_smard_data,
     run_powerflow,
     sandbox_copy,
     screen_n1,
@@ -38,28 +42,34 @@ from src.viz.plot import plot_loadings, plot_network
 
 st.set_page_config(page_title="gridfans — N-1 grid agent", layout="wide")
 
+# --------------------------------------------------------------------------- #
+# Cached resources (loaded once per session)
+# --------------------------------------------------------------------------- #
 
-# --------------------------------------------------------------------------- #
-# Cached setup (the base grid and the N-1 screen don't change between runs).
-# --------------------------------------------------------------------------- #
 @st.cache_resource
-def get_base_network():
+def _base_net():
     return load_network()
 
 
 @st.cache_resource
-def get_critical_contingencies():
-    """Run the N-1 screen once and return the dangerous contingencies."""
-    net = load_network()
-    crit = critical_contingencies(screen_n1(net))
-    # Only converged-but-violating cases are demo-able (islanding can't be fixed).
+def _smard():
+    return load_smard_data()
+
+
+@st.cache_data
+def _critical_for_ts(ts_str: str) -> list[tuple[str, int, str]]:
+    """N-1 screen on the SMARD-scaled network for this timestamp."""
+    consumption_df, generation_df = _smard()
+    net = _base_net()
+    scaled, _ = apply_smard_scenario(net, pd.Timestamp(ts_str), consumption_df, generation_df)
+    crit = critical_contingencies(screen_n1(scaled))
     return [(c.element_type, c.index, c.label) for c in crit if c.converged]
 
 
-def post_contingency_state(net, element_type, index):
-    sandbox = sandbox_copy(net)
-    apply_outage(sandbox, element_type, index)
-    return sandbox, run_powerflow(sandbox)
+def _scenario_net(ts_str: str):
+    consumption_df, generation_df = _smard()
+    net = _base_net()
+    return apply_smard_scenario(net, pd.Timestamp(ts_str), consumption_df, generation_df)
 
 
 # --------------------------------------------------------------------------- #
@@ -67,32 +77,80 @@ def post_contingency_state(net, element_type, index):
 # --------------------------------------------------------------------------- #
 st.title("⚡ gridfans — LLM agent for N-1 grid operation")
 st.caption(
-    "A grid must survive losing any single line or generator without overloading "
-    "(\"N-1 secure\"). When something trips, the agent proposes corrective actions, "
-    "a power-flow solver (pandapower) checks each, and it iterates until the grid is "
-    "safe — then explains itself. Benchmarked against the OPF optimum."
+    "Pick a real-world hour from German grid data. The IEEE 14-bus network is scaled "
+    "to that demand level, then stressed with an N-1 outage. The agent proposes "
+    "corrective actions, pandapower checks each, and the result is benchmarked "
+    "against the OPF optimum."
 )
 
-base = get_base_network()
-critical = get_critical_contingencies()
-have_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+# --------------------------------------------------------------------------- #
+# Step 1 — Timestamp picker
+# --------------------------------------------------------------------------- #
+st.subheader("1. Pick a moment in time")
+
+consumption_df, _ = _smard()
+all_timestamps = available_timestamps(consumption_df)
+date_min = all_timestamps[0].date()
+date_max = all_timestamps[-1].date()
+
+col_date, col_hour, col_info = st.columns([2, 1, 3])
+
+with col_date:
+    selected_date = st.date_input(
+        "Date",
+        value=pd.Timestamp("2026-06-10").date(),
+        min_value=date_min,
+        max_value=date_max,
+    )
+
+with col_hour:
+    selected_hour = st.selectbox("Hour (0–23)", options=list(range(24)), index=18)
+
+target_ts = pd.Timestamp(selected_date) + pd.Timedelta(hours=selected_hour)
+
+# Snap to nearest available timestamp
+ts_set = set(all_timestamps)
+if target_ts not in ts_set:
+    diffs = [(abs((t - target_ts).total_seconds()), t) for t in all_timestamps]
+    target_ts = min(diffs)[1]
+
+ts_str = str(target_ts)
+
+# Base case info for this scenario
+scaled_net, load_scale = _scenario_net(ts_str)
+base_result = run_powerflow(scaled_net)
+
+with col_info:
+    st.markdown(f"**Load scale:** `{load_scale:.2f}×` baseline "
+                f"({'peak demand' if load_scale > 1.1 else 'off-peak' if load_scale < 0.9 else 'normal'})")
+    st.markdown(f"**Base case max loading:** `{base_result.max_line_loading_pct:.0f}%`")
+    critical = _critical_for_ts(ts_str)
+    if critical:
+        st.markdown(f"**N-1 critical outages:** `{len(critical)}` (grid is at risk)")
+    else:
+        st.success("Grid is N-1 secure at this hour — no single outage causes overloads. Try a peak demand hour.")
 
 # --------------------------------------------------------------------------- #
-# Sidebar controls
+# Step 2 — Pick a failure  (sidebar)
 # --------------------------------------------------------------------------- #
+have_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+
 with st.sidebar:
-    st.header("1. Pick a failure")
+    st.header("2. Pick a failure")
+    if not critical:
+        st.info("No critical N-1 cases at this hour. Change the timestamp above.")
+        st.stop()
+
     labels = [lbl for (_, _, lbl) in critical]
     choice = st.selectbox("Which element fails (N-1)?", labels, index=0)
     et, idx, _ = critical[labels.index(choice)]
 
-    st.header("2. Choose who solves it")
+    st.header("3. Choose who solves it")
     if have_key:
         policy_label = st.radio("Policy", ["Claude agent (LLM)", "Rule-based (no LLM)"])
         policy = "llm" if policy_label.startswith("Claude") else "greedy"
     else:
-        st.info("No `ANTHROPIC_API_KEY` found — running the **rule-based** policy. "
-                "Add a key to `.env` and reload to enable the Claude agent.")
+        st.info("No `ANTHROPIC_API_KEY` found — running the **rule-based** policy.")
         policy = "greedy"
 
     max_steps = st.slider("Max solver-checks (loop cap)", 3, 12, 8)
@@ -100,33 +158,40 @@ with st.sidebar:
 
 
 # --------------------------------------------------------------------------- #
-# Before: the overloaded grid
+# Post-contingency state
 # --------------------------------------------------------------------------- #
-sandbox, before = post_contingency_state(base, et, idx)
+def post_contingency_state(net, element_type, index):
+    sb = sandbox_copy(net)
+    apply_outage(sb, element_type, index)
+    return sb, run_powerflow(sb)
 
+
+sandbox, before = post_contingency_state(scaled_net, et, idx)
+
+st.divider()
 left, right = st.columns(2)
 with left:
-    st.subheader("Grid right after the failure")
-    st.pyplot(plot_network(sandbox, before, title=f"After losing {choice}"))
+    st.subheader(f"Grid after losing {choice}")
+    st.pyplot(plot_network(sandbox, before, title=f"After {choice} trips"))
     with st.expander("Show as loading bar chart"):
-        st.pyplot(plot_loadings(before, title=f"After losing {choice}"))
+        st.pyplot(plot_loadings(before, title=f"After {choice} trips"))
 with right:
     st.subheader("Violations to fix")
     if before.violations:
         for v in before.violations:
             st.markdown(f"- 🔴 {v.label}")
     else:
-        st.success("This contingency is already safe.")
+        st.success("This contingency is already safe at this load level.")
     st.metric("Max line loading", f"{before.max_line_loading_pct:.0f}%")
     st.metric("Generation cost now", f"{dispatch_cost(sandbox):.0f} EUR")
 
 
 # --------------------------------------------------------------------------- #
-# Solve: watch the loop, then results + benchmark
+# Solve
 # --------------------------------------------------------------------------- #
 if solve:
     st.divider()
-    st.subheader(f"Agent solving — {('Claude' if policy == 'llm' else 'rule-based')} policy")
+    st.subheader(f"Agent solving — {'Claude' if policy == 'llm' else 'rule-based'} policy")
 
     log_box = st.empty()
     logs: list[str] = []
@@ -141,7 +206,7 @@ if solve:
         log_box.markdown("\n\n".join(logs))
 
     with st.spinner("Proposing actions and checking each against the solver…"):
-        run = solve_contingency(base, et, idx, policy=policy, max_steps=max_steps,
+        run = solve_contingency(scaled_net, et, idx, policy=policy, max_steps=max_steps,
                                 verbose=False, on_step=on_step)
 
     st.divider()
@@ -166,7 +231,6 @@ if solve:
         st.markdown("**Agent's explanation**")
         st.info(run.explanation or "_(no explanation produced)_")
 
-    # Full step-by-step reasoning (why the agent chose each action).
     st.subheader("🧠 Agent's reasoning, step by step")
     if not run.steps:
         st.write("_No steps were taken._")
@@ -182,9 +246,8 @@ if solve:
                 f"max loading {step.max_loading_after:.0f}%"
             )
 
-    # Benchmark vs OPF
     st.subheader("Benchmark vs OPF (the optimal baseline)")
-    opf = solve_opf(base, et, idx)
+    opf = solve_opf(scaled_net, et, idx)
     if not opf.feasible:
         st.warning("OPF is infeasible for this outage (no within-limits dispatch exists).")
     elif run.solved and opf.total_cost > 0:
@@ -193,11 +256,10 @@ if solve:
         b1.metric("Agent cost", f"{run.final_cost:.0f} EUR")
         b2.metric("OPF optimum", f"{opf.total_cost:.0f} EUR")
         b3.metric("Agent vs optimum", f"{ratio:.2f}×", f"{(ratio - 1) * 100:+.0f}%")
-        st.caption("The agent aims to get *close* to the OPF optimum while explaining "
-                   "every step — something the optimizer can't do. It is not expected to "
-                   "beat OPF on cost.")
+        st.caption("The agent aims to get close to the OPF optimum while explaining every step — "
+                   "something the optimizer can't do.")
     else:
         st.metric("OPF optimum", f"{opf.total_cost:.0f} EUR")
-        st.caption("Agent did not reach a safe state, so cost is not directly comparable.")
+        st.caption("Agent did not reach a safe state; cost is not directly comparable.")
 else:
-    st.info("👈 Pick a failure and click **Solve the contingency** to watch the agent work.")
+    st.info("👈 Pick a failure scenario and click **Solve the contingency** to watch the agent work.")
