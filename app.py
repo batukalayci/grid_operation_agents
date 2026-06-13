@@ -34,7 +34,7 @@ from src.grid import (
     screen_n1,
 )
 from src.grid.contingency import apply_outage
-from src.viz.plot import plot_loadings
+from src.viz.plot import plot_loadings, plot_network
 
 st.set_page_config(page_title="gridfans — N-1 grid agent", layout="wide")
 
@@ -107,7 +107,9 @@ sandbox, before = post_contingency_state(base, et, idx)
 left, right = st.columns(2)
 with left:
     st.subheader("Grid right after the failure")
-    st.pyplot(plot_loadings(before, title=f"After losing {choice}"))
+    st.pyplot(plot_network(sandbox, before, title=f"After losing {choice}"))
+    with st.expander("Show as loading bar chart"):
+        st.pyplot(plot_loadings(before, title=f"After losing {choice}"))
 with right:
     st.subheader("Violations to fix")
     if before.violations:
@@ -134,7 +136,7 @@ if solve:
         line = (f"**Step {len(logs) + 1}** — {step.description} → {tag}  ·  "
                 f"{step.n_violations_after} violations, max {step.max_loading_after:.0f}%")
         if step.reasoning:
-            line += f"\n\n> _{step.reasoning[:280]}_"
+            line += f"\n\n> 🧠 _{step.reasoning}_"
         logs.append(line)
         log_box.markdown("\n\n".join(logs))
 
@@ -146,8 +148,10 @@ if solve:
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("Grid after the agent")
-        if run.final_result is not None:
-            st.pyplot(plot_loadings(run.final_result, title="Final state"))
+        if run.final_net is not None and run.final_result is not None:
+            st.pyplot(plot_network(run.final_net, run.final_result, title="Final state"))
+            with st.expander("Show as loading bar chart"):
+                st.pyplot(plot_loadings(run.final_result, title="Final state"))
     with c2:
         st.subheader("Outcome")
         if run.solved:
@@ -161,6 +165,22 @@ if solve:
 
         st.markdown("**Agent's explanation**")
         st.info(run.explanation or "_(no explanation produced)_")
+
+    # Full step-by-step reasoning (why the agent chose each action).
+    st.subheader("🧠 Agent's reasoning, step by step")
+    if not run.steps:
+        st.write("_No steps were taken._")
+    for i, step in enumerate(run.steps, 1):
+        tag = "✅ kept" if step.accepted else "↩️ reverted (made the grid worse)"
+        with st.expander(f"Step {i}: {step.description} — {tag}", expanded=(i == 1)):
+            if step.reasoning:
+                st.markdown(f"> {step.reasoning}")
+            else:
+                st.caption("(no written rationale for this step)")
+            st.caption(
+                f"After this action: {step.n_violations_after} violation(s), "
+                f"max loading {step.max_loading_after:.0f}%"
+            )
 
     # Benchmark vs OPF
     st.subheader("Benchmark vs OPF (the optimal baseline)")

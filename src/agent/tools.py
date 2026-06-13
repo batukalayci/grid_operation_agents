@@ -13,6 +13,7 @@ from pandapower.auxiliary import pandapowerNet
 
 from ..actions.curtail import curtail_load
 from ..actions.redispatch import set_gen_p
+from ..actions.tap import set_transformer_tap
 from ..actions.topology import set_line_state
 
 # Anthropic tool-use schemas. Kept small and enumerable so the action space is
@@ -50,10 +51,26 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "set_transformer_tap",
+        "description": (
+            "Move a transformer's tap changer to a new position. Adjusts the voltage on "
+            "one side and the reactive-power flow — mainly a tool for fixing voltage "
+            "violations, not thermal overloads. Only some transformers have a tap changer."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "trafo_index": {"type": "integer"},
+                "tap_pos": {"type": "integer", "description": "New tap position (clamped to range)"},
+            },
+            "required": ["trafo_index", "tap_pos"],
+        },
+    },
+    {
         "name": "shed_load",
         "description": (
             "Shed a fraction of a load (cut customer demand). LAST RESORT — only when "
-            "redispatch and switching cannot fix the grid. Minimize the fraction."
+            "redispatch, switching, and tap changes cannot fix the grid. Minimize the fraction."
         ),
         "input_schema": {
             "type": "object",
@@ -85,6 +102,10 @@ def apply_tool(net: pandapowerNet, tool_name: str, tool_input: dict[str, Any]) -
         set_line_state(net, int(tool_input["line_index"]), state)
         verb = "closed" if state else "opened"
         return f"{verb} line {tool_input['line_index']}", 0.0
+
+    if tool_name == "set_transformer_tap":
+        applied = set_transformer_tap(net, int(tool_input["trafo_index"]), int(tool_input["tap_pos"]))
+        return f"set transformer {tool_input['trafo_index']} tap to position {applied}", 0.0
 
     if tool_name == "shed_load":
         shed = curtail_load(net, int(tool_input["load_index"]), float(tool_input["fraction"]))

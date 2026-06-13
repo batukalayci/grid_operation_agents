@@ -11,6 +11,7 @@ from pandapower.auxiliary import pandapowerNet
 
 from ..actions.cost import dispatch_cost
 from ..actions.redispatch import generator_headroom
+from ..actions.tap import transformer_taps
 from ..grid.powerflow import PFResult
 
 SYSTEM_PROMPT = """\
@@ -30,9 +31,11 @@ rebalances automatically. Ramping an idle/cheap generator up pulls power off \
 overloaded corridors. This is your primary, lowest-cost lever.
   - set_line_state: open or close a line to reroute flow. Free, but can overload \
 another line or split the grid (you'll see non-convergence if it islands).
+  - set_transformer_tap: move a transformer's tap changer. Mainly adjusts a bus \
+voltage (and reactive flow) — use it for VOLTAGE violations, not thermal overloads.
   - shed_load: cut part of a load. This always helps but cuts customer demand, \
-so it is a LAST RESORT — only use it if redispatch and switching cannot fix the \
-grid. Minimize the MW shed.
+so it is a LAST RESORT — only use it if redispatch, switching and tap changes \
+cannot fix the grid. Minimize the MW shed.
 
 Rules:
   - Take ONE action per turn, then wait for the solver's feedback.
@@ -73,6 +76,16 @@ def build_observation(net: pandapowerNet, result: PFResult, outage_label: str) -
             f"+{g.up_mw:.0f} up / -{g.down_mw:.0f} down"
         )
     lines.append("")
+
+    taps = transformer_taps(net)
+    if taps:
+        lines.append("TRANSFORMERS with tap changers (index: buses, tap pos / range, step):")
+        for t in taps:
+            lines.append(
+                f"  trafo {t.trafo_idx}: bus {t.hv_bus}-{t.lv_bus}, "
+                f"tap {t.tap_pos} (range {t.tap_min}..{t.tap_max}), step {t.tap_step_percent:.1f}%"
+            )
+        lines.append("")
 
     in_service_lines = [int(i) for i in net.line.index if net.line.at[i, "in_service"]]
     lines.append(f"LINES currently in service (may open/close): {in_service_lines}")

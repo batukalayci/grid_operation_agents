@@ -54,6 +54,7 @@ class AgentRun:
     total_shed_mw: float = 0.0
     final_cost: float = 0.0
     final_result: PFResult | None = None
+    final_net: pandapowerNet | None = None
 
     @property
     def n_solver_calls(self) -> int:
@@ -176,6 +177,7 @@ def _solve_greedy(state, label, run, max_steps, verbose, on_step=None) -> AgentR
                   f"max {result.max_line_loading_pct:.0f}%")
     run.solved = result.is_safe
     run.final_result = result
+    run.final_net = state
     run.final_cost = solution_cost(state, run.total_shed_mw)
     run.explanation = (
         f"Rule-based: reached a {'safe' if run.solved else 'still-unsafe'} grid in "
@@ -211,7 +213,16 @@ def _solve_llm(state, label, run, max_steps, api_key, verbose, on_step=None) -> 
         )
         messages.append({"role": "assistant", "content": response.content})
 
-        reasoning = " ".join(b.text for b in response.content if b.type == "text").strip()
+        # The model's rationale may be in visible text and/or summarized thinking
+        # blocks — capture both so the UI can show why it chose each action.
+        text_parts = [b.text for b in response.content if b.type == "text" and b.text.strip()]
+        think_parts = [
+            b.thinking for b in response.content
+            if b.type == "thinking" and getattr(b, "thinking", "").strip()
+        ]
+        reasoning = " ".join(p.strip() for p in text_parts).strip()
+        if not reasoning:
+            reasoning = " ".join(p.strip() for p in think_parts).strip()
         tool_uses = [b for b in response.content if b.type == "tool_use"]
         if not tool_uses:
             run.explanation = reasoning  # the model decided it's done / explaining
@@ -247,6 +258,7 @@ def _solve_llm(state, label, run, max_steps, api_key, verbose, on_step=None) -> 
 
     run.solved = result.is_safe
     run.final_result = result
+    run.final_net = state
     run.final_cost = solution_cost(state, run.total_shed_mw)
     if not run.explanation:
         run.explanation = _final_explanation(client, messages, run.solved)

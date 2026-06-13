@@ -8,10 +8,14 @@ grid respond" picture that needs no geographic coordinates.
 
 from __future__ import annotations
 
+import json
+
 import matplotlib
 
 matplotlib.use("Agg")  # headless backend, safe inside Streamlit
 import matplotlib.pyplot as plt
+from matplotlib.lines import Line2D
+from pandapower.auxiliary import pandapowerNet
 
 from ..grid.powerflow import PFResult
 
@@ -68,3 +72,97 @@ def plot_loadings(result: PFResult, title: str = "", max_loading: float = 100.0)
         ax.set_title(title)
     fig.tight_layout()
     return fig
+
+
+def _bus_positions(net: pandapowerNet) -> dict[int, tuple[float, float]]:
+    """Bus (x, y) coordinates from the network's geodata, with a layout fallback."""
+    pos: dict[int, tuple[float, float]] = {}
+    if "geo" in net.bus.columns:
+        for idx in net.bus.index:
+            g = net.bus.at[idx, "geo"]
+            if g is None or (isinstance(g, float)):  # missing / NaN
+                continue
+            if isinstance(g, str):
+                g = json.loads(g)
+            x, y = g["coordinates"]
+            pos[int(idx)] = (float(x), float(y))
+
+    if not pos:  # no geodata — generate a deterministic layout
+        import networkx as nx
+
+        graph = nx.Graph()
+        for i in net.line.index:
+            graph.add_edge(int(net.line.at[i, "from_bus"]), int(net.line.at[i, "to_bus"]))
+        for i in net.trafo.index:
+            graph.add_edge(int(net.trafo.at[i, "hv_bus"]), int(net.trafo.at[i, "lv_bus"]))
+        pos = {int(k): (float(v[0]), float(v[1])) for k, v in nx.spring_layout(graph, seed=7).items()}
+    return pos
+
+
+def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_loading: float = 100.0):
+    """Draw the grid as a node-link diagram, lines coloured by loading %.
+
+    Buses are dots (red if their voltage is out of band), lines and transformers
+    are edges coloured green→amber→red by loading; overloaded branches are drawn
+    bold and labelled. Out-of-service branches (the failed element, or a line the
+    agent opened) are dashed grey. Returns a matplotlib Figure for ``st.pyplot``.
+    """
+    fig, ax = plt.subplots(figsize=(6.5, 5.5))
+    ax.axis("off")
+    if title:
+        ax.set_title(title)
+
+    pos = _bus_positions(net)
+
+    def _draw_branch(a: int, b: int, in_service: bool, loading: float | None, is_trafo: bool):
+        if a not in pos or b not in pos:
+            return
+        (x1, y1), (x2, y2) = pos[a], pos[b]
+        if not in_service or loading is None:
+            ax.plot([x1, x2], [y1, y2], color="lightgray", ls="--", lw=1.2, zorder=1)
+            return
+        colour = _colour(loading, max_loading)
+        overloaded = loading > max_loading
+        ax.plot([x1, x2], [y1, y2], color=colour,
+                ls=":" if is_trafo else "-",
+                lw=3.4 if overloaded else 1.8, zorder=2)
+        if overloaded or loading > 0.8 * max_loading:
+            ax.text((x1 + x2) / 2, (y1 + y2) / 2, f"{loading:.0f}%",
+                    fontsize=7, color=colour, fontweight="bold" if overloaded else "normal",
+                    ha="center", va="center", zorder=4,
+                    bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.7))
+
+    for i in net.line.index:
+        _draw_branch(int(net.line.at[i, "from_bus"]), int(net.line.at[i, "to_bus"]),
+                     bool(net.line.at[i, "in_service"]),
+                     result.line_loading_pct.get(int(i)) if result.converged else None, False)
+    for i in net.trafo.index:
+        _draw_branch(int(net.trafo.at[i, "hv_bus"]), int(net.trafo.at[i, "lv_bus"]),
+                     bool(net.trafo.at[i, "in_service"]),
+                     result.trafo_loading_pct.get(int(i)) if result.converged else None, True)
+
+    # Buses — red if voltage out of band.
+    for b, (x, y) in pos.items():
+        vm = result.bus_vm_pu.get(b) if result.converged else None
+        bad = vm is not None and (vm < 0.9 or vm > 1.1)
+        ax.scatter([x], [y], s=170, color="crimson" if bad else "#34568b",
+                   edgecolors="white", linewidths=1.2, zorder=3)
+        ax.annotate(str(b), (x, y), fontsize=7, color="white",
+                    ha="center", va="center", zorder=4)
+
+    legend = [
+        Line2D([0], [0], color=_GREEN, lw=2, label="≤80% loaded"),
+        Line2D([0], [0], color=_AMBER, lw=2, label="80–100%"),
+        Line2D([0], [0], color=_RED, lw=3, label=">100% (overload)"),
+        Line2D([0], [0], color="lightgray", lw=1.2, ls="--", label="out of service"),
+        Line2D([0], [0], color="#34568b", lw=0, marker="o", label="bus (red = bad voltage)"),
+    ]
+    # Legend below the diagram so it never overlaps the network.
+    ax.legend(handles=legend, loc="upper center", bbox_to_anchor=(0.5, -0.01),
+              ncol=3, fontsize=7, frameon=False, handlelength=1.6, columnspacing=1.4)
+    if not result.converged:
+        ax.text(0.5, 0.5, "power flow did not converge (grid split)",
+                transform=ax.transAxes, ha="center", color=_RED, fontsize=11)
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.94, bottom=0.12)
+    return fig
+
