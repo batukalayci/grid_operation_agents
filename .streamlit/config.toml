@@ -1,9 +1,9 @@
-# GridFans brand theme — light variant of the pitch deck:
-#   pale cream canvas, white cards, forest-green ink, emerald accent.
+# GridFans brand theme:
+#   bright cream canvas, white cards, FOREST-GREEN primary, mint/emerald accents.
 [theme]
 base = "light"
-primaryColor = "#1f9d57"            # emerald accent — buttons, sliders, active tab
-backgroundColor = "#f3f6ef"         # bright, near-white cream canvas
+primaryColor = "#1e4d34"            # forest green — buttons, sliders, active tab
+backgroundColor = "#f3f6ef"         # bright cream canvas
 secondaryBackgroundColor = "#ffffff"  # pure white cards / inputs
 textColor = "#15271b"               # deep forest-green ink
 font = "sans serif"

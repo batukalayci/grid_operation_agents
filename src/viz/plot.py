@@ -19,10 +19,16 @@ from pandapower.auxiliary import pandapowerNet
 
 from ..grid.powerflow import PFResult
 
-# Colour thresholds on loading %.
-_GREEN = "#2ca02c"
-_AMBER = "#ff7f0e"
-_RED = "#d62728"
+# Brand-aligned palette (forest-green / emerald / amber / brick) so the diagram
+# matches the rest of the UI rather than the saturated matplotlib defaults.
+_GREEN = "#2e9e63"     # healthy ≤80% — emerald
+_AMBER = "#d8841f"     # 80–100% — brand amber
+_RED = "#bf3b30"       # >100% overload — refined brick red
+_INK = "#15271b"       # titles / strong text
+_FOREST = "#1e4d34"    # bus nodes
+_MUTED = "#5b6b5e"     # secondary labels
+_OOS = "#aeb9b0"       # out-of-service (muted gray-green)
+_BG = "#ffffff"        # canvas — matches the white cards
 
 
 def _colour(loading_pct: float, limit: float) -> str:
@@ -40,13 +46,15 @@ def plot_loadings(result: PFResult, title: str = "", max_loading: float = 100.0)
     converge, returns a small figure stating that instead.
     """
     fig, ax = plt.subplots(figsize=(7, 4))
+    fig.patch.set_facecolor(_BG)
+    ax.set_facecolor(_BG)
 
     if not result.converged:
         ax.text(0.5, 0.5, "Power flow did not converge\n(grid split / lost supply)",
                 ha="center", va="center", fontsize=12, color=_RED)
         ax.axis("off")
         if title:
-            ax.set_title(title)
+            ax.set_title(title, color=_INK, fontweight="bold")
         return fig
 
     labels: list[str] = []
@@ -61,15 +69,21 @@ def plot_loadings(result: PFResult, title: str = "", max_loading: float = 100.0)
         values.append(pct)
         colours.append(_colour(pct, max_loading))
 
-    ax.bar(labels, values, color=colours)
-    ax.axhline(max_loading, color=_RED, linestyle="--", linewidth=1, label=f"{max_loading:.0f}% limit")
-    ax.set_ylabel("loading %")
+    ax.bar(labels, values, color=colours, zorder=3)
+    ax.axhline(max_loading, color=_RED, linestyle="--", linewidth=1,
+               label=f"{max_loading:.0f}% limit", zorder=2)
+    ax.set_ylabel("loading %", color=_MUTED)
     ax.set_ylim(0, max(120, max(values, default=0) * 1.1))
-    ax.set_xlabel("lines (L) and transformers (T)")
-    ax.tick_params(axis="x", labelrotation=90, labelsize=7)
-    ax.legend(loc="upper right", fontsize=8)
+    ax.set_xlabel("lines (L) and transformers (T)", color=_MUTED)
+    ax.tick_params(axis="x", labelrotation=90, labelsize=7, colors=_MUTED)
+    ax.tick_params(axis="y", colors=_MUTED)
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    for side in ("left", "bottom"):
+        ax.spines[side].set_color("#d4dad2")
+    ax.legend(loc="upper right", fontsize=8, frameon=False, labelcolor=_INK)
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=_INK, fontweight="bold")
     fig.tight_layout()
     return fig
 
@@ -108,9 +122,11 @@ def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_load
     agent opened) are dashed grey. Returns a matplotlib Figure for ``st.pyplot``.
     """
     fig, ax = plt.subplots(figsize=(6.5, 5.5))
+    fig.patch.set_facecolor(_BG)
+    ax.set_facecolor(_BG)
     ax.axis("off")
     if title:
-        ax.set_title(title)
+        ax.set_title(title, color=_INK, fontsize=12, fontweight="bold", pad=10)
 
     pos = _bus_positions(net)
 
@@ -121,22 +137,22 @@ def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_load
         mx, my = (x1 + x2) / 2, (y1 + y2) / 2
         name = ("T" if is_trafo else "L") + str(idx)  # T# = transformer, L# = line
         if not in_service or loading is None:
-            ax.plot([x1, x2], [y1, y2], color="lightgray", ls="--", lw=1.2, zorder=1)
-            ax.text(mx, my, name, fontsize=6, color="#9a9a9a", ha="center", va="center", zorder=4,
-                    bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.6))
+            ax.plot([x1, x2], [y1, y2], color=_OOS, ls="--", lw=1.3, zorder=1)
+            ax.text(mx, my, name, fontsize=6, color=_OOS, ha="center", va="center", zorder=4,
+                    bbox=dict(boxstyle="round,pad=0.12", fc=_BG, ec="none", alpha=0.65))
             return
         colour = _colour(loading, max_loading)
         overloaded = loading > max_loading
         ax.plot([x1, x2], [y1, y2], color=colour,
                 ls=":" if is_trafo else "-",
-                lw=3.4 if overloaded else 1.8, zorder=2)
+                lw=3.2 if overloaded else 1.7, zorder=2, solid_capstyle="round")
         if loading > 0.8 * max_loading:
             label, lc, fw, fs = f"{name}  {loading:.0f}%", colour, ("bold" if overloaded else "normal"), 7
         else:
-            label, lc, fw, fs = name, "#555555", "normal", 6
+            label, lc, fw, fs = name, _MUTED, "normal", 6
         ax.text(mx, my, label, fontsize=fs, color=lc, fontweight=fw,
                 ha="center", va="center", zorder=4,
-                bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.7))
+                bbox=dict(boxstyle="round,pad=0.12", fc=_BG, ec="none", alpha=0.82))
 
     for i in net.line.index:
         _draw_branch(int(i), int(net.line.at[i, "from_bus"]), int(net.line.at[i, "to_bus"]),
@@ -147,27 +163,28 @@ def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_load
                      bool(net.trafo.at[i, "in_service"]),
                      result.trafo_loading_pct.get(int(i)) if result.converged else None, True)
 
-    # Buses — red if voltage out of band.
+    # Buses — forest-green dots, brick red if voltage is out of band.
     for b, (x, y) in pos.items():
         vm = result.bus_vm_pu.get(b) if result.converged else None
         bad = vm is not None and (vm < 0.9 or vm > 1.1)
-        ax.scatter([x], [y], s=170, color="crimson" if bad else "#34568b",
-                   edgecolors="white", linewidths=1.2, zorder=3)
-        ax.annotate(str(b), (x, y), fontsize=7, color="white",
+        ax.scatter([x], [y], s=150, color=_RED if bad else _FOREST,
+                   edgecolors="white", linewidths=1.4, zorder=3)
+        ax.annotate(str(b), (x, y), fontsize=7, color="white", fontweight="bold",
                     ha="center", va="center", zorder=4)
 
     legend = [
-        Line2D([0], [0], color=_GREEN, lw=2, label="≤80% loaded"),
-        Line2D([0], [0], color=_AMBER, lw=2, label="80–100%"),
+        Line2D([0], [0], color=_GREEN, lw=2.4, label="≤80% loaded"),
+        Line2D([0], [0], color=_AMBER, lw=2.4, label="80–100%"),
         Line2D([0], [0], color=_RED, lw=3, label=">100% (overload)"),
-        Line2D([0], [0], color="#555555", lw=1.8, ls="-", label="L# = line"),
-        Line2D([0], [0], color="#555555", lw=1.8, ls=":", label="T# = transformer"),
-        Line2D([0], [0], color="lightgray", lw=1.2, ls="--", label="out of service"),
-        Line2D([0], [0], color="#34568b", lw=0, marker="o", label="bus (red = bad voltage)"),
+        Line2D([0], [0], color=_MUTED, lw=1.8, ls="-", label="L# = line"),
+        Line2D([0], [0], color=_MUTED, lw=1.8, ls=":", label="T# = transformer"),
+        Line2D([0], [0], color=_OOS, lw=1.3, ls="--", label="out of service"),
+        Line2D([0], [0], color=_FOREST, lw=0, marker="o", label="bus (red = bad voltage)"),
     ]
     # Legend below the diagram so it never overlaps the network.
     ax.legend(handles=legend, loc="upper center", bbox_to_anchor=(0.5, -0.01),
-              ncol=3, fontsize=7, frameon=False, handlelength=1.6, columnspacing=1.4)
+              ncol=3, fontsize=7, frameon=False, handlelength=1.6, columnspacing=1.4,
+              labelcolor=_MUTED)
     if not result.converged:
         ax.text(0.5, 0.5, "power flow did not converge (grid split)",
                 transform=ax.transAxes, ha="center", color=_RED, fontsize=11)

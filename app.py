@@ -50,13 +50,15 @@ st.set_page_config(
 )
 
 # --------------------------------------------------------------------------- #
-# Brand palette — light variant of the GridFans pitch deck.
+# Brand palette — forest-green primary with lighter mint/emerald accents.
 # --------------------------------------------------------------------------- #
-INK = "#15271b"        # deep forest-green ink — headings & primary text
+INK = "#15271b"        # deep forest-green ink — headings, hero banner, text
 CANVAS = "#f3f6ef"     # bright cream canvas
 CARD = "#ffffff"       # white cards
-ACCENT = "#1f9d57"     # emerald — the signature highlight (reads on white)
-MUTED = "#5b6b5e"      # secondary gray-green text
+FOREST = "#1e4d34"     # primary forest green — buttons, strong accents
+ACCENT = "#1f9d57"     # emerald — readable highlight on the bright canvas
+MINT = "#5fd08a"       # light mint — accents on the dark hero banner
+MUTED = "#5b6b5e"      # secondary gray-green text on light
 EYEBROW = "#3a9d5b"    # monospace section labels
 AMBER = "#d8841f"      # danger / failure accent
 
@@ -68,11 +70,12 @@ AMBER = "#d8841f"      # danger / failure accent
 st.markdown(
     f"""
     <style>
-      /* Center the whole page in a comfortable reading width. */
+      /* Fill the screen — wide content with comfortable side gutters.
+         Generous top padding clears Streamlit's toolbar so the hero banner's
+         rounded top corners aren't clipped. */
       .block-container {{
-        max-width: 1080px;
-        padding-top: 2rem;
-        padding-bottom: 4rem;
+        max-width: 1760px;
+        padding: 3.5rem 3.5rem 4rem;
         margin: 0 auto;
       }}
 
@@ -132,24 +135,24 @@ st.markdown(
         color: {MUTED};
       }}
       .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] {{
-        background: rgba(31, 157, 87, 0.1);
+        background: rgba(30, 77, 52, 0.1);
       }}
       .stTabs [data-baseweb="tab-list"] button[aria-selected="true"] p {{
-        color: {ACCENT};
+        color: {FOREST};
       }}
-      /* Emerald underline highlight on the active tab. */
-      .stTabs [data-baseweb="tab-highlight"] {{ background-color: {ACCENT}; }}
+      /* Forest-green underline highlight on the active tab. */
+      .stTabs [data-baseweb="tab-highlight"] {{ background-color: {FOREST}; }}
 
-      /* Primary button — solid emerald with white text, like the deck accents. */
+      /* Primary button — solid forest green with white text. */
       .stButton button[kind="primary"] {{
-        background: {ACCENT};
+        background: {FOREST};
         color: #ffffff;
         border: none;
         font-weight: 700;
         border-radius: 10px;
       }}
       .stButton button[kind="primary"]:hover {{
-        background: #23b063;
+        background: {ACCENT};
         color: #ffffff;
       }}
 
@@ -180,21 +183,6 @@ def section_title(eyebrow: str, text: str, sub: str | None = None) -> None:
             f"margin-bottom:1.2rem'>{sub}</p>",
             unsafe_allow_html=True,
         )
-
-
-# --------------------------------------------------------------------------- #
-# Cost explainers — short captions shown under every euro figure so the user
-# always sees *how* that number arises. Keep them one line each.
-# --------------------------------------------------------------------------- #
-HELP_DISPATCH = ("ℹ️ Sum of each generator's quadratic cost curve "
-                 "(cp0 + cp1·P + cp2·P²) at its current MW output — the price to run the grid as-is.")
-HELP_AGENT_COST = ("ℹ️ Generation cost (as above) **plus** a 1000 €/MW penalty for any "
-                   "load the agent had to shed as a last resort.")
-HELP_OPF_COST = ("ℹ️ The cheapest generator redispatch that keeps every line within limits — "
-                 "the optimizer's best-case generation cost (no load shedding).")
-HELP_RATIO = "ℹ️ Agent cost ÷ OPF optimum. 1.00× = the agent matched the optimal cost exactly."
-HELP_SOLAR_COST = ("ℹ️ Value of the curtailed green energy: shed power × 60 €/MWh — "
-                   "what it costs to relieve the overload by throttling solar feed-in.")
 
 
 # --------------------------------------------------------------------------- #
@@ -229,59 +217,98 @@ have_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
 policy = "llm"  # the Claude agent is the only solver
 
 # --------------------------------------------------------------------------- #
-# Hero — mirrors the pitch deck's title slide.
+# Hero — a forest-green banner holding the brand lockup, headline, and the
+# three pillars, so the whole masthead reads as one designed block.
 # --------------------------------------------------------------------------- #
-st.markdown(
-    f"""
-    <div style='display:flex; justify-content:space-between; align-items:center;
-                font-family:"SFMono-Regular","Roboto Mono",ui-monospace,monospace;
-                letter-spacing:0.22em; font-size:0.78rem; color:{EYEBROW}; margin-bottom:2.5rem'>
-      <span>GRIDFANS</span>
-      <span style='color:{MUTED}'>GRID INTELLIGENCE</span>
-    </div>
-    <p class='eyebrow'>REASONING FOR THE POWER GRID</p>
-    <h1 style='font-size:3.4rem; margin:0 0 0.6rem 0'>GridFans</h1>
-    <p style='font-size:1.35rem; color:{INK}; max-width:760px; margin:0 0 0.4rem 0; line-height:1.5'>
-      An LLM agent that keeps the grid <span style='color:{ACCENT}; font-weight:700'>N−1 secure</span>
-      — and explains every move to the operator.
-    </p>
-    <p style='color:{MUTED}; max-width:760px; margin:0.6rem 0 0 0'>
-      When something trips, the agent proposes corrective actions, a power-flow solver
-      (pandapower) checks each, and it iterates until the grid is safe — then explains itself.
-      Benchmarked against the OPF optimum.
-    </p>
-    """,
-    unsafe_allow_html=True,
+_mono = '"SFMono-Regular","Roboto Mono",ui-monospace,monospace'
+_pillars = [
+    ("Reason", "Works through the contingency the way an experienced operator would."),
+    ("Explain", "Lays out why each action is recommended, in language operators can question."),
+    ("Guide", "Walks the operator through the next steps to a secure, stable state."),
+]
+_pillar_html = "".join(
+    f"<div style='flex:1'>"
+    f"<div style='width:34px; height:3px; background:{MINT}; border-radius:2px; margin-bottom:0.7rem'></div>"
+    f"<div style='font-weight:700; font-size:1.1rem; color:{CANVAS}'>{t}</div>"
+    f"<div style='color:rgba(238,241,233,0.6); font-size:0.9rem; margin-top:0.3rem; line-height:1.45'>{b}</div>"
+    f"</div>"
+    for t, b in _pillars
 )
 
-# Reason · Explain · Guide — the deck's three-pillar strip.
-p1, p2, p3 = st.columns(3)
-for col, (title, body) in zip(
-    (p1, p2, p3),
-    [
-        ("Reason", "Works through the contingency the way an experienced operator would."),
-        ("Explain", "Lays out why each action is recommended, in language operators can question."),
-        ("Guide", "Walks the operator through the next steps to a secure, stable state."),
-    ],
-):
-    col.markdown(
-        f"<div style='border-top:2px solid {ACCENT}; padding-top:0.6rem; margin-top:1.4rem'>"
-        f"<div style='font-weight:700; font-size:1.15rem; color:{INK}'>{title}</div>"
-        f"<div style='color:{MUTED}; font-size:0.9rem; margin-top:0.25rem'>{body}</div></div>",
+def render_home():
+    """Landing page: the GridFans masthead + two entry buttons to the demos."""
+    st.markdown(
+        f"""
+        <div style='background:{INK}; border-radius:22px; padding:2.4rem 3rem 2.2rem;
+                    margin-bottom:1.6rem'>
+          <div style='display:flex; justify-content:space-between; align-items:center;
+                      font-family:{_mono}; letter-spacing:0.22em; font-size:0.74rem;
+                      text-transform:uppercase; margin-bottom:2rem'>
+            <span style='color:{MINT}; font-weight:600'>⚡ GridFans</span>
+            <span style='color:rgba(238,241,233,0.45)'>Grid Intelligence</span>
+          </div>
+          <p style='font-family:{_mono}; text-transform:uppercase; letter-spacing:0.22em;
+                    font-size:0.78rem; color:{MINT}; margin:0 0 0.6rem 0'>
+            Reasoning for the power grid
+          </p>
+          <h1 style='color:{CANVAS}; font-size:3.4rem; margin:0 0 0.8rem 0; letter-spacing:-0.02em'>
+            GridFans
+          </h1>
+          <p style='font-size:1.35rem; color:{CANVAS}; max-width:780px; margin:0; line-height:1.5'>
+            An LLM agent that keeps the grid <span style='color:{MINT}; font-weight:700'>N−1 secure</span>
+            — and explains every move to the operator.
+          </p>
+          <p style='color:rgba(238,241,233,0.6); max-width:820px; margin:0.7rem 0 0 0; line-height:1.55'>
+            When something trips, the agent proposes corrective actions, a power-flow solver
+            (pandapower) checks each, and it iterates until the grid is safe — then explains itself.
+            Benchmarked against the OPF optimum.
+          </p>
+          <div style='display:flex; gap:2.5rem; margin-top:2rem; padding-top:1.6rem;
+                      border-top:1px solid rgba(95,208,138,0.2)'>
+            {_pillar_html}
+          </div>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 
-st.divider()
+    st.markdown(
+        "<p class='eyebrow' style='text-align:center; margin-top:0.5rem'>Choose a demo</p>",
+        unsafe_allow_html=True,
+    )
+    col_t, col_r = st.columns(2, gap="large")
+    with col_t:
+        with st.container(border=True):
+            st.markdown("#### 🔌 Try the theory")
+            st.markdown(
+                f"<p style='color:{MUTED}; min-height:3.6rem'>The N−1 agent on textbook IEEE "
+                "grids (14–118 bus). Knock out a line or generator and watch the agent restore "
+                "the grid step by step — benchmarked against the OPF optimum.</p>",
+                unsafe_allow_html=True,
+            )
+            if st.button("Open the N−1 Agent  →", type="primary",
+                         use_container_width=True, key="go_theory"):
+                st.switch_page(THEORY_PAGE)
+    with col_r:
+        with st.container(border=True):
+            st.markdown("#### 🗺️ Try a real-life example")
+            st.markdown(
+                f"<p style='color:{MUTED}; min-height:3.6rem'>The real 20 kV Oberrhein grid "
+                "(Germany) under a future solar buildout. Watch it overload on the live map, "
+                "then let the agent curtail solar — with its reasoning.</p>",
+                unsafe_allow_html=True,
+            )
+            if st.button("Open the Real Grid  →", type="primary",
+                         use_container_width=True, key="go_real"):
+                st.switch_page(REAL_PAGE)
 
-tab_ieee, tab_real = st.tabs([
-    "  🔌  N-1 Agent (IEEE grids)  ",
-    "  🗺️  Real Grid — Oberrhein  ",
-])
 
 # =========================================================================== #
-# TAB 1 — N-1 agent on IEEE grids
+# PAGE — N-1 agent on IEEE grids
 # =========================================================================== #
-with tab_ieee:
+def render_theory():
+    if st.button("← Back to home", key="back_theory"):
+        st.switch_page(HOME_PAGE)
     section_title(
         "THE CHALLENGE",
         "N−1 Agent — IEEE test grids",
@@ -291,36 +318,30 @@ with tab_ieee:
     # ── Controls card ─────────────────────────────────────────────────────── #
     with st.container(border=True):
         st.markdown("##### ⚙️ Set up the scenario")
-        c_grid, c_fail = st.columns(2)
-
+        c_grid, c_who = st.columns([1, 1.3])
         with c_grid:
             net_labels = [f"{name} — {desc}" for name, desc in SUPPORTED_NETWORKS.items()]
             net_names = list(SUPPORTED_NETWORKS)
             net_choice = st.selectbox("Grid", net_labels, index=0)
             network_name = net_names[net_labels.index(net_choice)]
-            if network_name == "case118":
-                st.caption("⏳ Large grid — first load runs a bigger N-1 screen and the "
-                           "agent's prompt is larger (more tokens).")
+        with c_who:
+            solver_mode = st.radio(
+                "Who solves it?",
+                ["LLM Agent (explainable)", "OPF Optimizer (blackbox)"],
+                horizontal=True,
+                help="Run the optimizer alone to see its raw output (just a dispatch + a cost), "
+                     "then run the agent on the *same* failure to see the reasoning behind it.",
+            )
+            is_agent = solver_mode.startswith("LLM")
 
+        if network_name == "case118":
+            st.caption("⏳ Large grid — first load runs a bigger N-1 screen and the "
+                       "agent's prompt is larger (more tokens).")
         with st.spinner(f"Loading {network_name} and screening contingencies…"):
             base = get_base_network(network_name)
             critical = get_critical_contingencies(network_name)
 
-        with c_fail:
-            labels = [lbl for (_, _, lbl) in critical]
-            choice = st.selectbox("Which element fails (N-1)?", labels, index=0)
-            et, idx, _ = critical[labels.index(choice)]
-
-        solver_mode = st.radio(
-            "Who solves it?",
-            ["🤖 Claude agent (explainable)", "📊 OPF optimizer only (blackbox)"],
-            horizontal=True,
-            help="Run the optimizer alone to see its raw output (just a dispatch + a cost), "
-                 "then run the agent on the *same* failure to see the reasoning behind it.",
-        )
-        is_agent = solver_mode.startswith("🤖")
-
-        max_steps = st.slider("Max solver-checks (agent loop cap)", 3, 12, 8, disabled=not is_agent)
+        max_steps = 8  # internal loop cap (runaway safety net; not user-facing)
 
         if is_agent and not have_key:
             st.error("No `ANTHROPIC_API_KEY` found. The Claude agent needs one — add it to "
@@ -328,12 +349,15 @@ with tab_ieee:
         solve = st.button("▶ Solve the contingency", type="primary",
                           use_container_width=True, disabled=(is_agent and not have_key))
 
-    # ── Right-after-failure card ──────────────────────────────────────────── #
-    sandbox, before = post_contingency_state(base, et, idx)
-
+    # ── Failure choice + resulting grid ───────────────────────────────────── #
     with st.container(border=True):
         st.markdown("##### 🩺 The grid right after the failure")
         left, right = st.columns([3, 2])
+        with right:
+            labels = [lbl for (_, _, lbl) in critical]
+            choice = st.selectbox("Which element fails (N-1)?", labels, index=0)
+            et, idx, _ = critical[labels.index(choice)]
+        sandbox, before = post_contingency_state(base, et, idx)
         with left:
             st.pyplot(plot_network(sandbox, before, title=f"After losing {choice}"))
             with st.expander("Show as loading bar chart"):
@@ -347,7 +371,6 @@ with tab_ieee:
                 st.success("This contingency is already safe.")
             st.metric("Max line loading", f"{before.max_line_loading_pct:.0f}%")
             st.metric("Generation cost now", f"{dispatch_cost(sandbox):.0f} EUR")
-            st.caption(HELP_DISPATCH)
 
     # ── Results ───────────────────────────────────────────────────────────── #
     if solve and not is_agent:
@@ -361,7 +384,6 @@ with tab_ieee:
                          "tell you what to do instead.")
             else:
                 st.metric("Optimal generation cost", f"{opf_only.total_cost:.0f} EUR")
-                st.caption(HELP_OPF_COST)
                 st.caption("Recommended generator setpoints (MW):")
                 st.code("\n".join(f"gen {gi}: {p:.1f} MW"
                                   for gi, p in sorted(opf_only.gen_setpoints_mw.items())))
@@ -416,7 +438,6 @@ with tab_ieee:
                 m3, m4 = st.columns(2)
                 m3.metric("Load shed", f"{run.total_shed_mw:.0f} MW")
                 m4.metric("Agent cost", f"{run.final_cost:.0f} EUR")
-                m4.caption(HELP_AGENT_COST)
 
                 st.markdown("**Agent's explanation**")
                 st.info(run.explanation or "_(no explanation produced)_")
@@ -463,26 +484,22 @@ with tab_ieee:
                 ratio = run.final_cost / opf.total_cost
                 b1, b2, b3 = st.columns(3)
                 b1.metric("Agent cost", f"{run.final_cost:.0f} EUR")
-                b1.caption(HELP_AGENT_COST)
                 b2.metric("OPF optimum", f"{opf.total_cost:.0f} EUR")
-                b2.caption(HELP_OPF_COST)
                 b3.metric("Agent vs optimum", f"{ratio:.2f}×", f"{(ratio - 1) * 100:+.0f}%")
-                b3.caption(HELP_RATIO)
                 st.caption("The agent can consult OPF *during* solving, so it may land close to "
                            "the optimum when it chose to follow that advice — but unlike the bare "
                            "optimizer it explains every step and can override OPF when judgement "
                            "(or infeasibility) calls for it.")
             else:
                 st.metric("OPF optimum", f"{opf.total_cost:.0f} EUR")
-                st.caption(HELP_OPF_COST)
                 st.caption("Agent did not reach a safe state, so cost is not directly comparable.")
-    else:
-        st.info("👆 Set up a failure above and click **Solve the contingency** to watch the agent work.")
 
 # =========================================================================== #
-# TAB 2 — Real German grid interactive map
+# PAGE — Real German grid interactive map
 # =========================================================================== #
-with tab_real:
+def render_real():
+    if st.button("← Back to home", key="back_real"):
+        st.switch_page(HOME_PAGE)
     section_title(
         "FROM FIX TO ACTION",
         "Real Grid — Oberrhein, Germany",
@@ -506,20 +523,18 @@ with tab_real:
         )
         solar_solver = st.radio(
             "Who solves it?",
-            ["🤖 Claude agent (explainable)", "📊 Rule-based heuristic (blackbox)"],
+            ["LLM Agent (explainable)", "Rule-based heuristic (blackbox)"],
             horizontal=True, key="solar_solver",
-            help="Run the heuristic alone for a fast number, or the Claude agent to see "
+            help="Run the heuristic alone for a fast number, or the LLM agent to see "
                  "which units it curtails and why.",
         )
-        is_solar_agent = solar_solver.startswith("🤖")
+        is_solar_agent = solar_solver.startswith("LLM")
+        # Fixed loop caps (no user slider): the agent runs leaner to save tokens,
+        # the rule-based heuristic is free so it can take many more steps.
+        max_steps_solar = 12 if is_solar_agent else 35
         if is_solar_agent:
-            max_steps_solar = st.slider("Max curtailment steps (agent loop cap)",
-                                        3, 20, 12, key="solar_steps_llm")
-            st.caption("⏳ At high solar (≈4×+) there are many overloads, so the agent may need "
-                       "a higher cap or a lower buildout to clear them all (and it costs tokens).")
-        else:
-            max_steps_solar = st.slider("Max curtailment steps (agent loop cap)",
-                                        3, 50, 35, key="solar_steps_greedy")
+            st.caption("⏳ At high solar (≈4×+) there are many overloads — if the agent can't "
+                       "clear them all, lower the buildout multiplier.")
         if is_solar_agent and not have_key:
             st.error("No `ANTHROPIC_API_KEY` found. The Claude agent needs one — add it to "
                      "`.env` and reload, or use the rule-based heuristic.")
@@ -593,7 +608,6 @@ with tab_real:
             a1.metric("Steps taken", solar_run.n_solver_calls)
             a2.metric("Solar curtailed", f"{solar_run.total_shed_mw:.1f} MW")
             a3.metric("Opportunity cost", f"{solar_run.final_cost:.0f} EUR")
-            a3.caption(HELP_SOLAR_COST)
 
             if solar_run.solved:
                 st.success("Grid restored to SAFE state ✅")
@@ -613,3 +627,15 @@ with tab_real:
                     zoom=11,
                 )
                 st.plotly_chart(fig_after, use_container_width=True)
+
+
+# --------------------------------------------------------------------------- #
+# Multipage navigation — a landing page with two entry buttons. The default
+# page list is hidden, so the landing buttons (and the in-page "back" buttons)
+# are the only way to move between pages.
+# --------------------------------------------------------------------------- #
+HOME_PAGE = st.Page(render_home, title="GridFans", url_path="home", default=True)
+THEORY_PAGE = st.Page(render_theory, title="N−1 Agent (IEEE grids)", url_path="theory")
+REAL_PAGE = st.Page(render_real, title="Real Grid — Oberrhein", url_path="real")
+
+st.navigation([HOME_PAGE, THEORY_PAGE, REAL_PAGE], position="hidden").run()

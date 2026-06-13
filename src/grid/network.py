@@ -26,16 +26,12 @@ from pandapower.auxiliary import pandapowerNet
 # slack / ext_grid), a handful of transformers and lines. Ships with pandapower.
 DEFAULT_NETWORK = "case14"
 
-# Supported study grids. All ship with pandapower, carry generator cost data (so
-# the OPF baseline works), and were verified to converge intact, stay safe after
-# calibration, and produce interesting N-1 contingencies. case57 is deliberately
-# excluded: its OPF does not converge. Bigger grids (esp. case118) give a richer
-# demo but are heavier — more contingencies to screen and a larger LLM prompt.
+# Supported study grid. IEEE 14-bus ships with pandapower, carries generator cost
+# data (so the OPF baseline works), and was verified to converge intact, stay safe
+# after calibration, and produce interesting N-1 contingencies. Larger grids
+# (case30/39/118) are intentionally excluded to keep the demo focused and fast.
 SUPPORTED_NETWORKS: dict[str, str] = {
     "case14": "IEEE 14-bus (small, default)",
-    "case30": "IEEE 30-bus",
-    "case39": "IEEE 39-bus (New England)",
-    "case118": "IEEE 118-bus (large)",
 }
 
 
