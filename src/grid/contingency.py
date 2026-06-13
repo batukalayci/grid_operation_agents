@@ -62,8 +62,14 @@ def apply_outage(net: pandapowerNet, element_type: str, index: int) -> None:
         net.line.at[index, "in_service"] = False
     elif element_type == "trafo":
         net.trafo.at[index, "in_service"] = False
+    elif element_type == "gen":
+        # A tripped generator goes out of service; the slack/ext_grid and the
+        # remaining generators pick up its share when the power flow re-solves.
+        net.gen.at[index, "in_service"] = False
     else:
-        raise ValueError(f"Unknown element_type {element_type!r}; expected 'line' or 'trafo'.")
+        raise ValueError(
+            f"Unknown element_type {element_type!r}; expected 'line', 'trafo', or 'gen'."
+        )
 
 
 def _line_label(net: pandapowerNet, idx: int) -> str:
@@ -78,6 +84,20 @@ def _trafo_label(net: pandapowerNet, idx: int) -> str:
     return f"trafo {idx} (bus {hv}-{lv})"
 
 
+def _gen_label(net: pandapowerNet, idx: int) -> str:
+    bus = int(net.gen.at[idx, "bus"])
+    p = float(net.gen.at[idx, "p_mw"])
+    return f"gen {idx} (bus {bus}, {p:.0f} MW)"
+
+
+def _element_label(net: pandapowerNet, element_type: str, index: int) -> str:
+    if element_type == "line":
+        return _line_label(net, index)
+    if element_type == "trafo":
+        return _trafo_label(net, index)
+    return _gen_label(net, index)
+
+
 def screen_single_contingency(
     net: pandapowerNet,
     element_type: str,
@@ -89,7 +109,7 @@ def screen_single_contingency(
     The canonical ``net`` is never modified; we copy, trip the element, solve,
     and report.
     """
-    label = _line_label(net, index) if element_type == "line" else _trafo_label(net, index)
+    label = _element_label(net, element_type, index)
 
     sandbox = sandbox_copy(net)
     apply_outage(sandbox, element_type, index)
@@ -108,17 +128,21 @@ def screen_n1(
     net: pandapowerNet,
     include_lines: bool = True,
     include_trafos: bool = True,
+    include_gens: bool = True,
     only_in_service: bool = True,
     **pf_kwargs,
 ) -> list[ContingencyResult]:
-    """Run a full N-1 screen over all branches.
+    """Run a full N-1 screen over all single elements.
+
+    The slide's N-1 rule is "survive losing any single line OR generator", so we
+    screen lines, transformers, and generators.
 
     Parameters
     ----------
     net:
         Base-case network (assumed solved or solvable in its intact state).
-    include_lines, include_trafos:
-        Toggle which branch types are screened.
+    include_lines, include_trafos, include_gens:
+        Toggle which element types are screened.
     only_in_service:
         Skip elements already out of service in the base case.
     **pf_kwargs:
@@ -127,7 +151,7 @@ def screen_n1(
     Returns
     -------
     list[ContingencyResult]
-        One entry per screened element, in (lines then trafos) order. Use the
+        One entry per screened element, in (lines, trafos, gens) order. Use the
         ``causes_violation`` property to filter down to the dangerous ones.
     """
     results: list[ContingencyResult] = []
@@ -143,6 +167,12 @@ def screen_n1(
             if only_in_service and not net.trafo.at[idx, "in_service"]:
                 continue
             results.append(screen_single_contingency(net, "trafo", int(idx), **pf_kwargs))
+
+    if include_gens and len(net.gen):
+        for idx in net.gen.index:
+            if only_in_service and not net.gen.at[idx, "in_service"]:
+                continue
+            results.append(screen_single_contingency(net, "gen", int(idx), **pf_kwargs))
 
     return results
 

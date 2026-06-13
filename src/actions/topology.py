@@ -1,45 +1,40 @@
 """Topology switching action.
 
-Open or close a line to reroute power around an overloaded corridor. Opening a
-line removes a path; closing a previously-open line adds one. Topology changes
-are "free" (no fuel cost) but can backfire by overloading a different element or
-islanding part of the grid — so every change must be re-solved.
-
-STUB — interface only. No logic implemented yet.
+Open or close a line to reroute power around an overloaded corridor. Switching is
+"free" (no fuel cost) but can backfire — opening a line may overload a different
+one or island part of the grid — so every change must be re-solved and checked.
 """
 
 from __future__ import annotations
 
 from pandapower.auxiliary import pandapowerNet
 
+from ..grid.network import sandbox_copy
+from ..grid.powerflow import run_powerflow
+
 
 def set_line_state(net: pandapowerNet, line_index: int, in_service: bool) -> None:
-    """Open (``in_service=False``) or close (``True``) a single line, in place.
+    """Open (``in_service=False``) or close (``True``) a single line, in place."""
+    net.line.at[line_index, "in_service"] = bool(in_service)
 
-    Parameters
-    ----------
-    net:
-        Sandbox network to mutate.
-    line_index:
-        Index in ``net.line``.
-    in_service:
-        Target state for the line.
 
-    TODO
-    ----
-    * Guard against opening a radial line that would island load buses.
-    * Optionally model this with pandapower switches instead of in_service.
+def switchable_lines(net: pandapowerNet, test_islanding: bool = True) -> list[int]:
+    """Return indices of in-service lines that can be opened without islanding.
+
+    Each candidate is opened on a sandbox copy and the power flow is run; lines
+    whose removal makes the grid fail to converge (i.e. island a bus / lose
+    supply) are excluded. With ``test_islanding=False`` this check is skipped and
+    all in-service lines are returned (cheaper, but the agent may pick a line
+    that islands and get a non-convergence back).
     """
-    raise NotImplementedError("set_line_state is a stub")
+    candidates = [int(i) for i in net.line.index if net.line.at[i, "in_service"]]
+    if not test_islanding:
+        return candidates
 
-
-def switchable_lines(net: pandapowerNet) -> list[int]:
-    """Return indices of lines that are safe candidates to switch.
-
-    Used to build the fixed action menu the agent chooses from.
-
-    TODO
-    ----
-    * Filter out lines whose removal trivially islands a bus.
-    """
-    raise NotImplementedError("switchable_lines is a stub")
+    safe: list[int] = []
+    for idx in candidates:
+        sandbox = sandbox_copy(net)
+        set_line_state(sandbox, idx, False)
+        if run_powerflow(sandbox).converged:
+            safe.append(idx)
+    return safe
