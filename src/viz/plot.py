@@ -114,30 +114,36 @@ def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_load
 
     pos = _bus_positions(net)
 
-    def _draw_branch(a: int, b: int, in_service: bool, loading: float | None, is_trafo: bool):
+    def _draw_branch(idx: int, a: int, b: int, in_service: bool, loading: float | None, is_trafo: bool):
         if a not in pos or b not in pos:
             return
         (x1, y1), (x2, y2) = pos[a], pos[b]
+        mx, my = (x1 + x2) / 2, (y1 + y2) / 2
+        name = ("T" if is_trafo else "L") + str(idx)  # T# = transformer, L# = line
         if not in_service or loading is None:
             ax.plot([x1, x2], [y1, y2], color="lightgray", ls="--", lw=1.2, zorder=1)
+            ax.text(mx, my, name, fontsize=6, color="#9a9a9a", ha="center", va="center", zorder=4,
+                    bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.6))
             return
         colour = _colour(loading, max_loading)
         overloaded = loading > max_loading
         ax.plot([x1, x2], [y1, y2], color=colour,
                 ls=":" if is_trafo else "-",
                 lw=3.4 if overloaded else 1.8, zorder=2)
-        if overloaded or loading > 0.8 * max_loading:
-            ax.text((x1 + x2) / 2, (y1 + y2) / 2, f"{loading:.0f}%",
-                    fontsize=7, color=colour, fontweight="bold" if overloaded else "normal",
-                    ha="center", va="center", zorder=4,
-                    bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.7))
+        if loading > 0.8 * max_loading:
+            label, lc, fw, fs = f"{name}  {loading:.0f}%", colour, ("bold" if overloaded else "normal"), 7
+        else:
+            label, lc, fw, fs = name, "#555555", "normal", 6
+        ax.text(mx, my, label, fontsize=fs, color=lc, fontweight=fw,
+                ha="center", va="center", zorder=4,
+                bbox=dict(boxstyle="round,pad=0.1", fc="white", ec="none", alpha=0.7))
 
     for i in net.line.index:
-        _draw_branch(int(net.line.at[i, "from_bus"]), int(net.line.at[i, "to_bus"]),
+        _draw_branch(int(i), int(net.line.at[i, "from_bus"]), int(net.line.at[i, "to_bus"]),
                      bool(net.line.at[i, "in_service"]),
                      result.line_loading_pct.get(int(i)) if result.converged else None, False)
     for i in net.trafo.index:
-        _draw_branch(int(net.trafo.at[i, "hv_bus"]), int(net.trafo.at[i, "lv_bus"]),
+        _draw_branch(int(i), int(net.trafo.at[i, "hv_bus"]), int(net.trafo.at[i, "lv_bus"]),
                      bool(net.trafo.at[i, "in_service"]),
                      result.trafo_loading_pct.get(int(i)) if result.converged else None, True)
 
@@ -154,6 +160,8 @@ def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_load
         Line2D([0], [0], color=_GREEN, lw=2, label="≤80% loaded"),
         Line2D([0], [0], color=_AMBER, lw=2, label="80–100%"),
         Line2D([0], [0], color=_RED, lw=3, label=">100% (overload)"),
+        Line2D([0], [0], color="#555555", lw=1.8, ls="-", label="L# = line"),
+        Line2D([0], [0], color="#555555", lw=1.8, ls=":", label="T# = transformer"),
         Line2D([0], [0], color="lightgray", lw=1.2, ls="--", label="out of service"),
         Line2D([0], [0], color="#34568b", lw=0, marker="o", label="bus (red = bad voltage)"),
     ]
@@ -163,6 +171,6 @@ def plot_network(net: pandapowerNet, result: PFResult, title: str = "", max_load
     if not result.converged:
         ax.text(0.5, 0.5, "power flow did not converge (grid split)",
                 transform=ax.transAxes, ha="center", color=_RED, fontsize=11)
-    fig.subplots_adjust(left=0.02, right=0.98, top=0.94, bottom=0.12)
+    fig.subplots_adjust(left=0.02, right=0.98, top=0.94, bottom=0.17)
     return fig
 
