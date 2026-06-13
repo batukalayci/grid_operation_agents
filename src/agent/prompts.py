@@ -1,42 +1,88 @@
-"""System prompt(s) for the grid-operation agent.
+"""System prompt and observation rendering for the grid-operation agent.
 
-STUB — the prompt text below is a first sketch of the intended framing, not a
-finalised prompt. The key constraints the prompt must enforce:
-
-* The agent picks actions from a FIXED menu; it never invents physics.
-* Every proposed action is validated by the pandapower solver before acceptance.
-* Curtailment is a last resort; prefer redispatch and topology.
-* The agent must explain its reasoning at the end.
+The prompt enforces the project's core constraints: the agent picks ONE action
+per turn from a fixed menu, never computes physics itself, prefers cheap actions,
+treats curtailment as a last resort, and explains its reasoning.
 """
 
 from __future__ import annotations
 
-# TODO: refine wording, add few-shot examples, and inject the live action menu
-# and current violations at runtime.
+from pandapower.auxiliary import pandapowerNet
+
+from ..actions.cost import dispatch_cost
+from ..actions.redispatch import generator_headroom
+from ..grid.powerflow import PFResult
+
 SYSTEM_PROMPT = """\
-You are a transmission grid operator's assistant. A single element (a line or
-transformer) has failed (an N-1 contingency), and this has caused thermal
-overloads and/or voltage violations on the remaining grid.
+You are a transmission grid operator's assistant. A single element (a line or \
+generator) has just failed, and the resulting power flow has left some lines \
+overloaded (loaded above 100% of their rating) and/or some bus voltages out of \
+band. Your job is to bring the grid back to a SAFE state — every line and \
+transformer at or below 100% loading, all bus voltages within limits.
 
-Your job is to restore the grid to a SAFE state (no element above its loading
-limit, all bus voltages within band) by selecting corrective actions from a
-fixed menu of tools:
-  - redispatch: shift MW from one generator to another
-  - topology:   open or close a line to reroute flow
-  - curtail:    shed load (LAST RESORT — minimise MW shed)
+You do NOT calculate power flows. After every action you take, a power-flow \
+solver re-computes the grid and tells you the new loadings, voltages, and \
+remaining violations. Use that feedback to choose your next action.
 
-You do NOT calculate power flows yourself. After each action you propose, a
-power-flow solver will tell you the new line loadings, bus voltages, and any
-remaining violations. Use that feedback to decide your next action. Iterate
-until the grid is safe or you determine no safe state is reachable.
+You have three tools (a fixed menu):
+  - set_generator_output: change a generator's MW setpoint. The slack bus \
+rebalances automatically. Ramping an idle/cheap generator up pulls power off \
+overloaded corridors. This is your primary, lowest-cost lever.
+  - set_line_state: open or close a line to reroute flow. Free, but can overload \
+another line or split the grid (you'll see non-convergence if it islands).
+  - shed_load: cut part of a load. This always helps but cuts customer demand, \
+so it is a LAST RESORT — only use it if redispatch and switching cannot fix the \
+grid. Minimize the MW shed.
 
-When finished, briefly explain the sequence of actions you took and why.
+Rules:
+  - Take ONE action per turn, then wait for the solver's feedback.
+  - Prefer the cheapest fix. Redispatch and switching before curtailment.
+  - If an action makes things worse, the solver will tell you and it will be \
+reverted — try something else.
+  - When the grid is SAFE, stop calling tools and write a short plain-language \
+summary of what you did and why.
 """
 
 
-def build_observation(violations, network_summary) -> str:
-    """Render the current grid state into a text observation for the model.
+def build_observation(net: pandapowerNet, result: PFResult, outage_label: str) -> str:
+    """Render the current grid state into a compact text observation.
 
-    TODO: format violations + key loadings compactly; include the action menu.
+    Keep it small — only the violations, generator headroom, and available
+    switching/shedding options — so each loop step stays cheap.
     """
-    raise NotImplementedError("build_observation is a stub")
+    lines = [f"POST-CONTINGENCY STATE (failed element: {outage_label})", ""]
+
+    if result.is_safe:
+        lines.append("The grid is SAFE — no violations.")
+        return "\n".join(lines)
+
+    if not result.converged:
+        lines.append("Power flow did NOT converge (the grid has split / lost supply).")
+        return "\n".join(lines)
+
+    lines.append(f"VIOLATIONS ({result.n_violations}):")
+    for v in result.violations:
+        lines.append(f"  - {v.label}")
+    lines.append("")
+
+    lines.append("GENERATORS (index: bus, output / min / max MW, ramp-up headroom):")
+    for g in generator_headroom(net):
+        lines.append(
+            f"  gen {g.gen_idx}: bus {g.bus}, "
+            f"{g.p_mw:.0f} / {g.min_p_mw:.0f} / {g.max_p_mw:.0f} MW, "
+            f"+{g.up_mw:.0f} up / -{g.down_mw:.0f} down"
+        )
+    lines.append("")
+
+    in_service_lines = [int(i) for i in net.line.index if net.line.at[i, "in_service"]]
+    lines.append(f"LINES currently in service (may open/close): {in_service_lines}")
+
+    loads = [
+        f"load {int(i)} (bus {int(net.load.at[i, 'bus'])}, {float(net.load.at[i, 'p_mw']):.0f} MW)"
+        for i in net.load.index
+        if float(net.load.at[i, "p_mw"]) > 0
+    ]
+    lines.append(f"LOADS (shed only as last resort): {loads}")
+    lines.append("")
+    lines.append(f"Current generation cost: {dispatch_cost(net):.0f} EUR")
+    return "\n".join(lines)
