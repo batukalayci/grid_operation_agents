@@ -18,13 +18,15 @@ The agent is a **ReAct loop** that:
 4. asks the solver **"better or worse?"**,
 5. repeats until the grid is safe, then **explains** its reasoning.
 
-The action menu (all validated by the solver):
+The action menu (all validated by the solver), exposed as Anthropic tool-use
+definitions in `src/agent/tools.py`:
 
-| Action       | What it does                                   | Cost     |
-|--------------|------------------------------------------------|----------|
-| `redispatch` | shift MW from one generator to another         | fuel     |
-| `topology`   | open/close a line to reroute flow              | free-ish |
-| `curtail`    | shed load                                      | last resort |
+| Tool                  | What it does                              | Cost        |
+|-----------------------|-------------------------------------------|-------------|
+| `set_generator_output`| shift MW between generators (redispatch)  | fuel        |
+| `set_line_state`      | open/close a line to reroute flow         | free-ish    |
+| `set_transformer_tap` | move a tap changer (a voltage lever)      | free-ish    |
+| `shed_load`           | curtail load                              | last resort |
 
 Default network: **IEEE 14-bus** (`case14`, ships with pandapower) — small and
 converges reliably in a live demo. We deliberately avoid large real-world
@@ -37,24 +39,37 @@ gridfans/
 ├── README.md
 ├── requirements.txt
 ├── .env.example            # ANTHROPIC_API_KEY=
-├── demo_grid.py            # ✅ runnable end-to-end foundation demo
-├── app.py                  # ⛔ stub — Streamlit demo UI
+├── demo_grid.py            # ✅ foundation demo (no LLM): load / screen / drill-in
+├── run_agent.py            # ✅ MVP runner: agent fixes one N-1, then vs OPF
+├── app.py                  # ✅ Streamlit demo UI
 ├── src/
-│   ├── grid/               # ✅ FULLY IMPLEMENTED foundation
-│   │   ├── network.py      #    load case14, sandbox deep-copy, reset
+│   ├── grid/               # ✅ implemented + tested foundation
+│   │   ├── network.py      #    load case14, calibrate limits, sandbox copy
 │   │   ├── powerflow.py    #    run PF -> loadings %, voltages, violations
-│   │   └── contingency.py  #    N-1 screen: drop each branch, find violations
-│   ├── actions/            # ⛔ stubs — redispatch / topology / curtail
-│   ├── agent/              # ⛔ stubs — ReAct loop, tool defs, prompts
-│   ├── baseline/           # ⛔ stub  — security-constrained OPF
-│   ├── metrics/            # ⛔ stub  — agent vs baseline comparison
-│   └── viz/                # ⛔ stub  — grid plot coloured by loading %
+│   │   ├── contingency.py  #    N-1 screen: drop each branch, find violations
+│   │   └── scenarios.py    #    noise-injection bad-state generator
+│   ├── actions/            # ✅ implemented (each sandboxed + re-solved)
+│   │   ├── redispatch.py   #    shift MW between generators
+│   │   ├── topology.py     #    open/close a line to reroute flow
+│   │   ├── tap.py          #    transformer tap changer (voltage lever)
+│   │   ├── curtail.py      #    shed load (last resort)
+│   │   └── cost.py         #    fuel + value-of-lost-load cost model
+│   ├── agent/              # ✅ implemented
+│   │   ├── agent.py        #    ReAct loop (LLM + greedy policies)
+│   │   ├── tools.py        #    Anthropic tool-use defs (1:1 with the menu)
+│   │   └── prompts.py      #    system prompt + compact observation builder
+│   ├── baseline/
+│   │   └── opf.py          # ✅ security-constrained OPF (pp.runopp)
+│   ├── metrics/
+│   │   └── evaluate.py     # ⛔ stub — agent-vs-OPF comparison (compare/summarize)
+│   └── viz/
+│       └── plot.py         # ✅ loading bar chart + network diagram for the UI
 └── tests/
-    └── test_powerflow.py   # ✅ tests for the grid foundation
+    └── test_powerflow.py   # ✅ tests for the grid foundation (4 passing)
 ```
 
 ✅ = implemented and runnable now. ⛔ = stub with typed signatures, docstrings,
-and TODOs describing intended behaviour.
+and TODOs. `src/metrics/evaluate.py` (`compare`/`summarize`) is the only stub.
 
 ## Setup
 
@@ -88,22 +103,41 @@ converges and is safe, the N-1 screen lists the contingencies that create
 violations, and one critical contingency is expanded to show the concrete
 overload(s).
 
+## Run the agent
+
+Watch the agent fix one N-1 contingency, then benchmark it against the OPF
+optimum. It uses Claude when `ANTHROPIC_API_KEY` is set; otherwise it falls back
+to the deterministic greedy policy so the full loop still runs for free.
+
+```bash
+python run_agent.py                 # default outage, greedy if no key
+python run_agent.py line 5          # a specific contingency
+python run_agent.py --greedy        # force the rule-based policy (no API key)
+```
+
+## Run the Streamlit demo
+
+```bash
+streamlit run app.py
+```
+
+Pick a contingency, watch the agent solve it, and compare to the OPF optimum.
+Works with no API key (rule-based policy) and uses Claude automatically when
+`ANTHROPIC_API_KEY` is set.
+
 ## Run the tests
 
 ```bash
 pytest tests/ -v
 ```
 
-## What's next (build order)
+## What's left
 
-1. `src/actions/*` — implement redispatch / topology / curtail on sandbox nets.
-2. `src/agent/*` — wire the ReAct loop to the Anthropic API + tool definitions.
-3. `src/baseline/opf.py` — add gen cost functions and `pp.runopp` for the OPF.
-4. `src/metrics/evaluate.py` — agent vs OPF: success rate, cost, solver calls.
-5. `src/viz/plot.py` + `app.py` — Streamlit demo.
+The pipeline runs end to end (foundation → actions → ReAct agent → OPF baseline →
+viz → Streamlit UI). Remaining work is polish, not architecture:
 
-## Demo (later)
-
-```bash
-streamlit run app.py
-```
+1. `src/metrics/evaluate.py` — the agent-vs-OPF comparison (`compare`/`summarize`)
+   is still a stub: define the action-cost ratio and aggregate success rate / cost
+   / solver-calls across contingencies.
+2. Pre-record a known-good LLM demo trace as a zero-cost, rate-limit-proof
+   fallback for the live presentation.

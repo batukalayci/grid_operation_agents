@@ -81,6 +81,21 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "required": ["load_index", "fraction"],
         },
     },
+    {
+        "name": "consult_opf",
+        "description": (
+            "Ask the OPF optimizer for the cheapest within-limits GENERATOR dispatch for "
+            "the current grid. Returns its recommended setpoints and optimal cost, or that "
+            "no feasible redispatch exists. This is ADVISORY only — it does NOT change the "
+            "grid. Use it as a second opinion: follow its setpoints (via set_generator_output), "
+            "adapt them, or override them — and explain your decision. OPF gives the optimum "
+            "but no reasoning and cannot shed load or switch lines; you can do all three."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {},
+        },
+    },
 ]
 
 

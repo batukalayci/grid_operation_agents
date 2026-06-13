@@ -32,23 +32,31 @@ Never have the LLM reason about electrical physics directly or invent actions ou
 
 ## Repo status
 
-- ✅ **`src/grid/`** — implemented + tested: `network.py` (load/calibrate/sandbox), `powerflow.py` (solve → violations), `contingency.py` (N-1 screen). Trustworthy foundation; keep changes here conservative and re-run `pytest`.
-- ⛔ **stubs** (typed signatures + docstrings + TODOs, no logic): `src/actions/`, `src/agent/`, `src/baseline/opf.py`, `src/metrics/`, `src/viz/`, `app.py`.
-- ✅ `demo_grid.py` (runnable foundation proof), `tests/test_powerflow.py`.
-- **Build order:** `actions/` → `agent/` → `baseline/opf.py` → `metrics/` → `viz/` + `app.py`.
+The pipeline is implemented end to end. Almost everything is real; one stub remains.
+
+- ✅ **`src/grid/`** — implemented + tested: `network.py` (load/calibrate/sandbox), `powerflow.py` (solve → violations), `contingency.py` (N-1 screen), `scenarios.py` (noise-injection bad states). Trustworthy foundation; keep changes here conservative and re-run `pytest`.
+- ✅ **`src/actions/`** — implemented: `redispatch.py`, `topology.py`, `tap.py`, `curtail.py`, `cost.py`. Each mutates a sandbox and is re-solved before acceptance.
+- ✅ **`src/agent/`** — implemented: `agent.py` (ReAct loop, LLM + greedy policies), `tools.py` (Anthropic tool-use defs, 1:1 with the action menu), `prompts.py` (system prompt + compact observation).
+- ✅ **`src/baseline/opf.py`** — implemented (security-constrained `pp.runopp`); the benchmark the agent is scored against.
+- ✅ **`src/viz/plot.py`**, **`app.py`** (Streamlit UI), and the entrypoints `demo_grid.py` + `run_agent.py`. Tests: `tests/test_powerflow.py` (4 passing).
+- ⛔ **`src/metrics/evaluate.py`** — the one remaining stub: `compare`/`summarize` of an agent run vs OPF (`raise NotImplementedError`).
+- Note: a few `__init__.py` docstrings still read "STUB PACKAGE" though their modules are implemented — cosmetic, ignore.
 
 ## How to run
+
+`run_agent.py` and the UI fall back to the deterministic greedy policy with no API key; set `ANTHROPIC_API_KEY` (or pass nothing and let it auto-detect) to let Claude drive.
 
 ```bash
 pip install -r requirements.txt
 python demo_grid.py          # foundation demo — no API key needed
-pytest tests/ -v             # grid-layer tests
-streamlit run app.py         # demo UI (stub for now)
+python run_agent.py          # MVP: agent fixes one N-1, then vs OPF (--greedy to force no-key)
+pytest tests/ -v             # grid-layer tests (4 passing)
+streamlit run app.py         # demo UI
 ```
 
 ## LLM / API notes
 
-- Uses the **Anthropic API** (`anthropic` package). Default model id in stubs is `claude-opus-4-8`. When naming a model, picking one, or setting pricing/limits, verify against current Anthropic docs rather than guessing.
+- Uses the **Anthropic API** (`anthropic` package). The model id is `MODEL = "claude-opus-4-8"` in `src/agent/agent.py`. When naming a model, picking one, or setting pricing/limits, verify against current Anthropic docs rather than guessing.
 - API key lives in `.env` as `ANTHROPIC_API_KEY` (gitignored). Only the grid foundation runs without it.
 - Expose agent actions as Anthropic **tool-use** definitions in `src/agent/tools.py`, mapping 1:1 to the fixed action menu.
 

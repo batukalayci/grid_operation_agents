@@ -68,6 +68,40 @@ def solve_opf(
     )
 
 
+def opf_advice(net: pandapowerNet) -> str:
+    """Run OPF on the CURRENT grid and describe its recommendation, in plain text.
+
+    This is the advisory the agent reads when it calls the ``consult_opf`` tool.
+    It does NOT change the grid — it solves OPF on a sandbox of the current state
+    and reports the cheapest within-limits generator dispatch (or that none
+    exists), so the agent can decide whether to follow, adapt, or override it and
+    explain why.
+    """
+    res = solve_opf(net)  # current topology, no new outage applied
+    if not res.feasible:
+        return (
+            "OPF result: INFEASIBLE. There is no generator redispatch alone that "
+            "keeps every line and voltage within limits for the current grid. You "
+            "will likely need to open/close a line or shed load. (Note: this OPF "
+            "formulation can only redispatch generators — it cannot shed load.)"
+        )
+
+    lines = [
+        "OPF result: FEASIBLE — cheapest within-limits generator dispatch for the "
+        "current grid:",
+        f"  optimal generation cost: {res.total_cost:.0f} EUR",
+        "  recommended generator setpoints (enact with set_generator_output):",
+    ]
+    for gi, p in sorted(res.gen_setpoints_mw.items()):
+        cur = float(net.gen.at[gi, "p_mw"])
+        lines.append(f"    gen {gi}: {cur:.0f} MW -> {p:.0f} MW  ({p - cur:+.0f} MW)")
+    lines.append(
+        "This is ADVISORY. Apply it, adapt it, or override it — and state in your "
+        "reasoning why you did. The power-flow solver still validates each action you take."
+    )
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":  # pragma: no cover - manual smoke test
     from ..grid.network import load_network
 

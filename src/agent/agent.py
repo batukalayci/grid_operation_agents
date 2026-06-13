@@ -21,6 +21,7 @@ from pandapower.auxiliary import pandapowerNet
 
 from ..actions.cost import solution_cost
 from ..actions.redispatch import generator_headroom
+from ..baseline.opf import opf_advice
 from ..grid.contingency import apply_outage, _element_label
 from ..grid.network import sandbox_copy
 from ..grid.powerflow import PFResult, run_powerflow
@@ -41,6 +42,7 @@ class AgentStep:
     n_violations_after: int
     max_loading_after: float
     reasoning: str = ""
+    opf_advice: str = ""  # for consult_opf steps: the OPF recommendation text shown
 
 
 @dataclass
@@ -59,6 +61,16 @@ class AgentRun:
     @property
     def n_solver_calls(self) -> int:
         return len(self.steps)
+
+    @property
+    def n_opf_consults(self) -> int:
+        """How many times the agent consulted OPF (advisory, no grid change)."""
+        return sum(1 for s in self.steps if s.action_name == "consult_opf")
+
+    @property
+    def n_actions(self) -> int:
+        """Real grid actions taken (excludes advisory OPF consultations)."""
+        return sum(1 for s in self.steps if s.action_name != "consult_opf")
 
 
 def severity(result: PFResult) -> float:
@@ -230,6 +242,23 @@ def _solve_llm(state, label, run, max_steps, api_key, verbose, on_step=None) -> 
 
         tool_results = []
         for tu in tool_uses:
+            # consult_opf is advisory: it reads the current grid and returns the
+            # OPF optimum, but changes nothing — so it bypasses the apply/solve/
+            # accept machinery. The agent decides what to do with the advice next.
+            if tu.name == "consult_opf":
+                advice = opf_advice(state)
+                step = AgentStep(tu.name, {}, "consulted the OPF optimizer", True,
+                                 result.n_violations, result.max_line_loading_pct,
+                                 reasoning=reasoning, opf_advice=advice)
+                run.steps.append(step)
+                if on_step:
+                    on_step(step)
+                if verbose:
+                    print(f"  [{len(run.steps)}] consulted OPF (advisory)")
+                tool_results.append({"type": "tool_result", "tool_use_id": tu.id,
+                                     "content": advice})
+                continue
+
             trial = sandbox_copy(state)
             desc, shed = apply_tool(trial, tu.name, dict(tu.input))
             new = run_powerflow(trial)

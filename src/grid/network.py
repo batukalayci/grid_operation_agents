@@ -26,6 +26,18 @@ from pandapower.auxiliary import pandapowerNet
 # slack / ext_grid), a handful of transformers and lines. Ships with pandapower.
 DEFAULT_NETWORK = "case14"
 
+# Supported study grids. All ship with pandapower, carry generator cost data (so
+# the OPF baseline works), and were verified to converge intact, stay safe after
+# calibration, and produce interesting N-1 contingencies. case57 is deliberately
+# excluded: its OPF does not converge. Bigger grids (esp. case118) give a richer
+# demo but are heavier — more contingencies to screen and a larger LLM prompt.
+SUPPORTED_NETWORKS: dict[str, str] = {
+    "case14": "IEEE 14-bus (small, default)",
+    "case30": "IEEE 30-bus",
+    "case39": "IEEE 39-bus (New England)",
+    "case118": "IEEE 118-bus (large)",
+}
+
 
 # Out of the box, pandapower's case14 carries enormous line/trafo ratings, so
 # base-case loadings sit near ~1-2% and NO single outage ever causes a thermal
@@ -62,13 +74,12 @@ def load_network(
     pandapowerNet
         A freshly loaded network with all elements in service.
     """
-    if name == "case14":
-        net = pp_networks.case14()
-    else:
+    if name not in SUPPORTED_NETWORKS:
         raise ValueError(
-            f"Unknown network {name!r}. Supported: 'case14'. "
-            "Stick to small textbook cases so power flow converges live."
+            f"Unknown network {name!r}. Supported: {list(SUPPORTED_NETWORKS)}. "
+            "Stick to these verified textbook cases so power flow + OPF converge live."
         )
+    net = getattr(pp_networks, name)()
 
     # Give the network a human-readable name for logging / UI.
     net.name = name
