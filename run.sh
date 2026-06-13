@@ -29,5 +29,17 @@ else
   echo "No ANTHROPIC_API_KEY → the rule-based policy will run (still a full demo)."
 fi
 
-echo "Launching gridfans demo → http://localhost:8501   (Ctrl+C to stop)"
-exec streamlit run app.py
+# Skip Streamlit's first-run "enter your email" prompt — it otherwise blocks
+# startup and the browser shows "unable to connect". Also turn off usage stats.
+mkdir -p "$HOME/.streamlit"
+if [ ! -f "$HOME/.streamlit/credentials.toml" ]; then
+  printf '[general]\nemail = ""\n' > "$HOME/.streamlit/credentials.toml"
+fi
+export STREAMLIT_BROWSER_GATHER_USAGE_STATS=false
+
+echo ""
+echo "Launching gridfans demo. Your browser should open automatically."
+echo "If not, open this address yourself:  http://localhost:8501"
+echo "(Leave this window open while you use the app; press Ctrl+C here to stop.)"
+echo ""
+exec streamlit run app.py --server.port 8501
