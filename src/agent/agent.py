@@ -53,6 +53,7 @@ class AgentRun:
     explanation: str = ""
     total_shed_mw: float = 0.0
     final_cost: float = 0.0
+    final_result: PFResult | None = None
 
     @property
     def n_solver_calls(self) -> int:
@@ -125,6 +126,7 @@ def solve_contingency(
     max_steps: int = 8,
     api_key: str | None = None,
     verbose: bool = True,
+    on_step=None,
 ) -> AgentRun:
     """Run the ReAct agent to restore the grid after a contingency.
 
@@ -134,13 +136,16 @@ def solve_contingency(
         "llm" (Claude chooses actions) or "greedy" (deterministic baseline).
     max_steps:
         Hard iteration cap — the single most important token/runaway guard.
+    on_step:
+        Optional callback ``on_step(AgentStep)`` invoked after each step is
+        recorded — used by the UI to render the loop live.
     """
     state, label = _prepare_contingency(net, element_type, index)
     run = AgentRun(outage_label=label, solved=False)
 
     if policy == "greedy":
-        return _solve_greedy(state, label, run, max_steps, verbose)
-    return _solve_llm(state, label, run, max_steps, api_key, verbose)
+        return _solve_greedy(state, label, run, max_steps, verbose, on_step)
+    return _solve_llm(state, label, run, max_steps, api_key, verbose, on_step)
 
 
 def _accept(prev: PFResult, new: PFResult) -> bool:
@@ -148,7 +153,7 @@ def _accept(prev: PFResult, new: PFResult) -> bool:
     return new.is_safe or severity(new) < severity(prev)
 
 
-def _solve_greedy(state, label, run, max_steps, verbose) -> AgentRun:
+def _solve_greedy(state, label, run, max_steps, verbose, on_step=None) -> AgentRun:
     result = run_powerflow(state)
     for _ in range(max_steps):
         if result.is_safe:
@@ -160,13 +165,17 @@ def _solve_greedy(state, label, run, max_steps, verbose) -> AgentRun:
         desc, shed = apply_tool(state, name, inp)
         result = run_powerflow(state)
         run.total_shed_mw += shed
-        run.steps.append(AgentStep(name, inp, desc, True, result.n_violations,
-                                   result.max_line_loading_pct,
-                                   reasoning="greedy: largest severity reduction"))
+        step = AgentStep(name, inp, desc, True, result.n_violations,
+                         result.max_line_loading_pct,
+                         reasoning="greedy: largest severity reduction")
+        run.steps.append(step)
+        if on_step:
+            on_step(step)
         if verbose:
             print(f"  [{len(run.steps)}] {desc} -> {result.n_violations} violations, "
                   f"max {result.max_line_loading_pct:.0f}%")
     run.solved = result.is_safe
+    run.final_result = result
     run.final_cost = solution_cost(state, run.total_shed_mw)
     run.explanation = (
         f"Rule-based: reached a {'safe' if run.solved else 'still-unsafe'} grid in "
@@ -175,7 +184,7 @@ def _solve_greedy(state, label, run, max_steps, verbose) -> AgentRun:
     return run
 
 
-def _solve_llm(state, label, run, max_steps, api_key, verbose) -> AgentRun:
+def _solve_llm(state, label, run, max_steps, api_key, verbose, on_step=None) -> AgentRun:
     import anthropic
 
     client = anthropic.Anthropic(api_key=api_key or os.environ.get("ANTHROPIC_API_KEY"))
@@ -218,9 +227,12 @@ def _solve_llm(state, label, run, max_steps, api_key, verbose) -> AgentRun:
                 state, result = trial, new
                 run.total_shed_mw += shed
 
-            run.steps.append(AgentStep(tu.name, dict(tu.input), desc, accepted,
-                                       result.n_violations, result.max_line_loading_pct,
-                                       reasoning=reasoning))
+            step = AgentStep(tu.name, dict(tu.input), desc, accepted,
+                             result.n_violations, result.max_line_loading_pct,
+                             reasoning=reasoning)
+            run.steps.append(step)
+            if on_step:
+                on_step(step)
             if verbose:
                 tag = "OK" if accepted else "rejected (worse)"
                 print(f"  [{len(run.steps)}] {desc} -> {tag}; "
@@ -234,6 +246,7 @@ def _solve_llm(state, label, run, max_steps, api_key, verbose) -> AgentRun:
         messages.append({"role": "user", "content": tool_results})
 
     run.solved = result.is_safe
+    run.final_result = result
     run.final_cost = solution_cost(state, run.total_shed_mw)
     if not run.explanation:
         run.explanation = _final_explanation(client, messages, run.solved)
